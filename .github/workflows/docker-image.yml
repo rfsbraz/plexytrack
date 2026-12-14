@@ -4,9 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+  # No branch filter, so pull requests stacked on another branch build too.
   pull_request:
-    branches:
-      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
