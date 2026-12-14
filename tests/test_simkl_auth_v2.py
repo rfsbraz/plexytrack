@@ -88,6 +88,15 @@ def _write_auth(simkl):
         json.dump({"simkl": simkl}, f)
 
 
+def _v1_authorize_url(client):
+    resp = client.get("/authorize/simkl")
+    assert resp.status_code == 200
+    text = resp.get_data(as_text=True)
+    start = text.index("https://simkl.com/oauth/authorize?")
+    end = text.index('"', start)
+    return html.unescape(text[start:end])
+
+
 def _authorize_url(client):
     resp = client.get("/authorize/simkl")
     assert resp.status_code == 200
@@ -150,7 +159,8 @@ def test_v2_authorize_url_has_pkce_state_and_scope(v2, client):
     assert q["code_challenge_method"] == "S256"
     with client.session_transaction() as sess:
         saved = sess["simkl_oauth"]
-    assert q["state"] == saved["state"] and len(q["state"]) >= 16
+        saved_state = sess["oauth_states"]["simkl"]["state"]
+    assert q["state"] == saved_state and len(q["state"]) >= 16
     assert q["code_challenge"] == simkl_auth.pkce_challenge(saved["verifier"])
     assert V2_SECRET not in url
 
@@ -224,8 +234,10 @@ def test_missing_secret_gives_clear_error(env, monkeypatch, client):
     page = client.get("/authorize/simkl").get_data(as_text=True)
     assert "SIMKL_V2_CLIENT_SECRET" in page
     assert "https://simkl.com/oauth2/authorize" not in page
+    # No authorize URL was issued, so no state exists and the callback is rejected.
     resp = client.get("/oauth/simkl?code=abc123&state=x")
-    assert "SIMKL_V2_CLIENT_SECRET" in resp.get_data(as_text=True)
+    assert resp.status_code == 400
+    assert "state" in resp.get_data(as_text=True).lower()
     assert calls == []
 
 
@@ -348,7 +360,8 @@ def test_v1_setup_still_exchanges_codes_at_v1_endpoint(env, monkeypatch, client)
     monkeypatch.setenv("SIMKL_CLIENT_ID", V1_ID)
     monkeypatch.setenv("SIMKL_CLIENT_SECRET", V1_SECRET)
     calls = _capture_post(monkeypatch, _token_response(access_token="v1-new", expires_in=None))
-    resp = client.get("/oauth/simkl?code=abc123")
+    q = parse_qs(urlparse(_v1_authorize_url(client)).query)
+    resp = client.get(f"/oauth/simkl?code=abc123&state={q['state'][0]}")
     assert resp.status_code == 302
     assert calls[0]["url"] == "https://api.simkl.com/oauth/token"
     assert calls[0]["json"]["client_secret"] == V1_SECRET
@@ -373,7 +386,7 @@ def test_callback_rejects_non_ascii_state_cleanly(v2, client, monkeypatch):
     calls = _capture_post(monkeypatch, _token_response())
     _authorize_url(client)
     resp = client.get("/oauth/simkl?code=abc123&state=%C3%A9%E2%82%AC")
-    assert resp.status_code == 200
+    assert resp.status_code == 400
     assert "state" in resp.get_data(as_text=True).lower()
     assert calls == []
     assert not os.path.exists(app.AUTH_FILE)

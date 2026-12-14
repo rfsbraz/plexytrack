@@ -9,6 +9,7 @@ PlexyTrackt – Synchronizes Plex watched history with Trakt.
 """
 
 import os
+from urllib.parse import quote, urlsplit
 import json
 import logging
 import secrets
@@ -547,13 +548,101 @@ def verify_credentials(username: str, password: str) -> bool:
     return user_ok and pass_ok
 
 
+def _safe_next_url(target):
+    """Return target if it is a local path (plus query), otherwise None.
+
+    Only paths that start with a single "/" are allowed, so a "next"
+    parameter cannot send the browser to another site. Protocol-relative
+    ("//host"), backslash and control-character tricks are rejected.
+    """
+    if not target or not isinstance(target, str):
+        return None
+    if not target.startswith("/") or target.startswith("//"):
+        return None
+    if "\\" in target or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return None
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
+        return None
+    return target
+
+
+# Older redirect URIs point at /simkl or /trakt, which forward to /oauth/<service>.
+_LEGACY_OAUTH_CALLBACK_PATHS = {"/simkl", "/trakt"}
+
+
+def _is_oauth_callback_path(path: str) -> bool:
+    """True for provider callbacks such as /oauth/simkl, not /oauth itself."""
+    if path.rstrip("/") in _LEGACY_OAUTH_CALLBACK_PATHS and path != "/":
+        return True
+    if not path.startswith("/oauth/"):
+        return False
+    rest = path[len("/oauth/"):].strip("/")
+    return bool(rest) and "/" not in rest
+
+
+def _request_target() -> str:
+    """Current path plus query string, without a trailing "?"."""
+    if request.query_string:
+        return request.path + "?" + request.query_string.decode("latin-1")
+    return request.path
+
+
+OAUTH_STATE_TTL_SECONDS = 10 * 60
+_OAUTH_STATE_SESSION_KEY = "oauth_states"
+
+
+def start_oauth_state(service: str) -> str:
+    """Create a single-use OAuth state for `service` and keep it in the session.
+
+    The state goes on the provider authorize URL and must come back on the
+    callback, so a callback this browser did not start is rejected.
+    """
+    state = secrets.token_urlsafe(32)
+    states = dict(session.get(_OAUTH_STATE_SESSION_KEY) or {})
+    states[service] = {"state": state, "created": time.time()}
+    session[_OAUTH_STATE_SESSION_KEY] = states
+    return state
+
+
+def check_oauth_state(service: str, received: str) -> bool:
+    """Return True if `received` matches the state started for `service`.
+
+    The stored state is removed on every check, so it works once. Missing,
+    wrong and expired states return False.
+    """
+    states = dict(session.get(_OAUTH_STATE_SESSION_KEY) or {})
+    stored = states.pop(service, None)
+    session[_OAUTH_STATE_SESSION_KEY] = states
+    if not isinstance(stored, dict):
+        return False
+    expected = stored.get("state")
+    created = stored.get("created")
+    if not received or not isinstance(expected, str) or not expected:
+        return False
+    if not hmac.compare_digest(
+        str(received).encode("utf-8"), expected.encode("utf-8")
+    ):
+        return False
+    if not isinstance(created, (int, float)):
+        return False
+    return time.time() - created <= OAUTH_STATE_TTL_SECONDS
+
+
 def login_required(f):
     """Decorator to require authentication for a route."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if not session.get("authenticated"):
+            # Providers send the browser back to /oauth/<service>?code=...
+            # The callback has to run even when this browser is not logged in.
+            if _is_oauth_callback_path(request.path):
+                return f(*args, **kwargs)
             if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
                 return jsonify({"success": False, "error": "Authentication required"}), 401
+            next_url = _safe_next_url(_request_target())
+            if next_url and next_url != "/":
+                return redirect(url_for("login_page", next=next_url))
             return redirect(url_for("login_page"))
         return f(*args, **kwargs)
     return decorated_function
@@ -1287,16 +1376,6 @@ def save_simkl_token(
     save_auth(auth)
     os.environ["SIMKL_ACCESS_TOKEN"] = access_token
     logger.info("Saved Simkl token to %s", AUTH_FILE)
-
-
-def check_simkl_oauth_state(state: str) -> None:
-    """Raise SimklAuthError unless `state` matches the sign-in this session started."""
-    simkl_auth.require_v2_credentials()
-    expected = (session.get("simkl_oauth") or {}).get("state", "")
-    if not state or not expected or not hmac.compare_digest(state.encode(), expected.encode()):
-        raise simkl_auth.SimklAuthError(
-            "The Simkl sign-in state did not match. Start the connection again from the Tracker Login page."
-        )
 
 
 def _exchange_code_for_simkl_v2(code: str) -> dict:
@@ -2602,8 +2681,10 @@ def restore_backup(headers, data: dict) -> None:
 @app.route("/login", methods=["GET", "POST"])
 def login_page():
     """Display login page and handle authentication."""
+    next_url = _safe_next_url(request.values.get("next"))
+
     if session.get("authenticated"):
-        return redirect(url_for("index"))
+        return redirect(next_url or url_for("index"))
 
     error = None
     if request.method == "POST":
@@ -2647,13 +2728,13 @@ def login_page():
                     session["password_upgrade_notice"] = True
 
                 logger.info("Successful login from %s", ip)
-                return redirect(url_for("index"))
+                return redirect(next_url or url_for("index"))
             else:
                 _record_login_attempt(ip)
                 error = "Invalid username or password."
                 logger.warning("Failed login attempt from %s for user '%s'", ip, username)
 
-    return render_template("login.html", error=error)
+    return render_template("login.html", error=error, next_url=next_url or "")
 
 
 @app.route("/api/change_password", methods=["POST"])
@@ -3148,6 +3229,23 @@ def oauth_callback(service: str):
     code = request.args.get("code", "")
     error = None
 
+    # The callback is reachable without a login, so only accept a code that
+    # comes back with the state created when this session started authorize.
+    if code and not check_oauth_state(service, request.args.get("state", "")):
+        logger.warning(
+            "Rejected %s OAuth callback with a missing, wrong or expired state from %s",
+            service, _client_ip(),
+        )
+        return render_template(
+            "oauth.html",
+            service=service.capitalize(),
+            code=None,
+            error=(
+                "The authorization state is missing, invalid, expired or already "
+                "used. Start the connection again from the Tracker Login page."
+            ),
+        ), 400
+
     # Auto-exchange the code for tokens immediately
     if code:
         logger.info("Received OAuth callback for %s with authorization code", service)
@@ -3162,8 +3260,6 @@ def oauth_callback(service: str):
                 logger.warning("Auto-exchange failed for Trakt, showing code for manual entry")
         elif service == "simkl":
             try:
-                if simkl_auth.v2_enabled():
-                    check_simkl_oauth_state(request.args.get("state", ""))
                 result = exchange_code_for_simkl_tokens(code)
             except simkl_auth.SimklAuthError as exc:
                 logger.error("Simkl authorization failed: %s", exc)
@@ -3187,15 +3283,19 @@ def oauth_callback(service: str):
 @app.route("/trakt")
 @login_required
 def trakt_callback():
-    code = request.args.get("code", "")
-    return redirect(url_for("oauth_callback", service="trakt", code=code))
+    target = url_for("oauth_callback", service="trakt")
+    if request.query_string:
+        target += "?" + request.query_string.decode("latin-1")
+    return redirect(target)
 
 
 @app.route("/simkl")
 @login_required
 def simkl_callback():
-    code = request.args.get("code", "")
-    return redirect(url_for("oauth_callback", service="simkl", code=code))
+    target = url_for("oauth_callback", service="simkl")
+    if request.query_string:
+        target += "?" + request.query_string.decode("latin-1")
+    return redirect(target)
 
 
 @app.route("/config", methods=["GET", "POST"])
@@ -3276,6 +3376,7 @@ def authorize_service(service: str):
             "https://trakt.tv/oauth/authorize"
             f"?response_type=code&client_id={os.environ.get('TRAKT_CLIENT_ID')}"
             f"&redirect_uri={get_trakt_redirect_uri()}"
+            f"&state={quote(start_oauth_state('trakt'))}"
         )
     elif service == "simkl":
         auth_url = ""
@@ -3286,8 +3387,8 @@ def authorize_service(service: str):
                 error = str(exc)
             else:
                 verifier, challenge = simkl_auth.new_pkce_pair()
-                state = secrets.token_urlsafe(24)
-                session["simkl_oauth"] = {"state": state, "verifier": verifier}
+                state = start_oauth_state("simkl")
+                session["simkl_oauth"] = {"verifier": verifier}
                 auth_url = simkl_auth.build_authorize_url(
                     client_id, get_simkl_redirect_uri(), state, challenge
                 )
@@ -3296,6 +3397,7 @@ def authorize_service(service: str):
                 "https://simkl.com/oauth/authorize"
                 f"?response_type=code&client_id={os.environ.get('SIMKL_CLIENT_ID')}"
                 f"&redirect_uri={get_simkl_redirect_uri()}"
+                f"&state={quote(start_oauth_state('simkl'))}"
             )
     else:
         return redirect(url_for("config_page"))
