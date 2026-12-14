@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>PlexyTrack</Name>
-  <Repository>drakonis96/plexytrack</Repository>
-  <Registry>https://hub.docker.com/r/drakonis96/plexytrack</Registry>
+  <Repository>ghcr.io/rfsbraz/plexytrack</Repository>
+  <Registry>https://github.com/rfsbraz/plexytrack/pkgs/container/plexytrack</Registry>
   <Maintainer>Drakonis96</Maintainer>
   <Branch>
     <Tag>latest</Tag>
