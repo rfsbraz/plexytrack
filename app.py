@@ -1293,7 +1293,7 @@ def check_simkl_oauth_state(state: str) -> None:
     """Raise SimklAuthError unless `state` matches the sign-in this session started."""
     simkl_auth.require_v2_credentials()
     expected = (session.get("simkl_oauth") or {}).get("state", "")
-    if not state or not expected or not hmac.compare_digest(state, expected):
+    if not state or not expected or not hmac.compare_digest(state.encode(), expected.encode()):
         raise simkl_auth.SimklAuthError(
             "The Simkl sign-in state did not match. Start the connection again from the Tracker Login page."
         )
@@ -3217,10 +3217,17 @@ def config_page():
         return redirect(url_for("config_page"))
     trakt_configured = bool(os.environ.get("TRAKT_ACCESS_TOKEN"))
     simkl_configured = bool(os.environ.get("SIMKL_ACCESS_TOKEN"))
+    simkl_error = None
+    if simkl_auth.v2_enabled():
+        try:
+            simkl_auth.require_v2_credentials()
+        except simkl_auth.SimklAuthError as exc:
+            simkl_error = str(exc)
     return render_template(
         "config.html",
         trakt_configured=trakt_configured,
         simkl_configured=simkl_configured,
+        simkl_error=simkl_error,
         provider=SYNC_PROVIDER,
     )
 

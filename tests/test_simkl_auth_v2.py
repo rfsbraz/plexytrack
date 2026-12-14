@@ -368,3 +368,29 @@ def test_secrets_never_logged_during_connect(v2, client, monkeypatch, caplog):
     client.get(f"/oauth/simkl?code=the-auth-code&state={q['state'][0]}")
     for secret in (V2_SECRET, verifier, ACCESS, REFRESH, "the-auth-code"):
         assert secret not in caplog.text
+
+def test_callback_rejects_non_ascii_state_cleanly(v2, client, monkeypatch):
+    calls = _capture_post(monkeypatch, _token_response())
+    _authorize_url(client)
+    resp = client.get("/oauth/simkl?code=abc123&state=%C3%A9%E2%82%AC")
+    assert resp.status_code == 200
+    assert "state" in resp.get_data(as_text=True).lower()
+    assert calls == []
+    assert not os.path.exists(app.AUTH_FILE)
+
+
+# --- Config page ------------------------------------------------------------
+
+
+def test_config_page_warns_when_v2_secret_is_missing(env, monkeypatch, client):
+    monkeypatch.setenv("SIMKL_V2_CLIENT_ID", V2_ID)
+    page = client.get("/config").get_data(as_text=True)
+    assert "SIMKL_V2_CLIENT_SECRET" in page
+
+
+def test_config_page_has_no_warning_when_v2_is_complete_or_unused(v2, monkeypatch, client):
+    assert "SIMKL_V2_CLIENT_SECRET" not in client.get("/config").get_data(as_text=True)
+    monkeypatch.delenv("SIMKL_V2_CLIENT_ID")
+    monkeypatch.delenv("SIMKL_V2_CLIENT_SECRET")
+    assert "SIMKL_V2_CLIENT_SECRET" not in client.get("/config").get_data(as_text=True)
+
