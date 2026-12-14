@@ -452,14 +452,17 @@ def guid_to_ids(guid: Union[str, Tuple[str, str]]) -> Dict[str, Union[str, int]]
     if not isinstance(guid, str):
         return {}
         
-    if guid.startswith("imdb://"):
-        return {"imdb": guid.split("imdb://", 1)[1]}
-    if guid.startswith("tmdb://"):
-        return {"tmdb": int(guid.split("tmdb://", 1)[1])}
-    if guid.startswith("tvdb://"):
-        return {"tvdb": int(guid.split("tvdb://", 1)[1])}
-    if guid.startswith("anidb://"):
-        return {"anidb": int(guid.split("anidb://", 1)[1])}
+    scheme, sep, value = guid.partition("://")
+    value = value.strip()
+    if not sep or not value:
+        return {}
+    if scheme == "imdb":
+        return {"imdb": value}
+    if scheme in ("tmdb", "tvdb", "anidb"):
+        try:
+            return {scheme: int(value)}
+        except ValueError:
+            return {}
     return {}
 
 

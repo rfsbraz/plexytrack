@@ -1,4 +1,4 @@
-"""PlexyTrack syncs Plex with Simkl only. Trakt support was removed."""
+"""Simklarr syncs Plex with Simkl only. Trakt support was removed."""
 
 import importlib.util
 import json as jsonlib

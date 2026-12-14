@@ -1,5 +1,5 @@
 """
-Security hardening tests for PlexyTrack.
+Security hardening tests for Simklarr.
 
 Covers:
 1. ProxyFix / client-IP configuration for rate limiting.

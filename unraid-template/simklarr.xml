@@ -98,6 +98,26 @@
     Required="false"
     Mask="true"/>
 
+  <Config
+    Name="Simkl V2 Client ID"
+    Target="SIMKL_V2_CLIENT_ID"
+    Default=""
+    Description="Client ID of a Simkl AUTH V2 app (type Server apps and services). New Simkl connections use AUTH V2 when this is set."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"/>
+
+  <Config
+    Name="Simkl V2 Client Secret"
+    Target="SIMKL_V2_CLIENT_SECRET"
+    Default=""
+    Description="Client Secret of the Simkl AUTH V2 app. Simkl shows it once."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="true"/>
+
   <!-- Optional Environment Variables -->
   <Config
     Name="Timezone"
