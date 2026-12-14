@@ -5,7 +5,8 @@ updates:
     schedule:
       interval: daily
     commit-message:
-      prefix: "deps"
+      prefix: "chore"
+      include: scope
     groups:
       python-packages:
         patterns:
@@ -23,7 +24,8 @@ updates:
     schedule:
       interval: daily
     commit-message:
-      prefix: "deps"
+      prefix: "chore"
+      include: scope
     groups:
       docker-minor-patch:
         patterns: ["*"]
@@ -37,6 +39,7 @@ updates:
       interval: daily
     commit-message:
       prefix: "ci"
+      include: scope
     groups:
       github-actions-minor-patch:
         patterns: ["*"]
