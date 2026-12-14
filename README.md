@@ -315,6 +315,8 @@ Upgrading from earlier versions requires no manual steps. On startup the
 application automatically migrates any legacy state and continues syncing
 without a full rescan.
 
+**Docker Compose users:** the compose service is now named `simklarr` (it was `app`). After pulling the new compose file, run `docker compose up -d --remove-orphans`. Without `--remove-orphans` the old `app` container keeps running and holds port 5030, so the new one cannot start.
+
 ## User Selection
 
 When using Simklarr with multiple Plex users (owner and managed users), you can choose which user's viewing history to synchronize.
