@@ -133,7 +133,7 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 
 ## Quick Start
 
-PlexyTrack is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/plexytrack`.
+PlexyTrack is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
 
 1. Install Docker (Docker Desktop on Windows and macOS, Docker Engine on Linux).
 2. Create a folder with two subfolders, `config` and `state`, and a `.env` file next to them with your Plex, Trakt or Simkl details:
@@ -159,7 +159,7 @@ PlexyTrack is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsb
    docker run -d --name plexytrack --restart unless-stopped \
      -p 5030:5030 --env-file .env \
      -v "$(pwd)/config:/config" -v "$(pwd)/state:/state" \
-     ghcr.io/rfsbraz/plexytrack:latest
+     ghcr.io/rfsbraz/simklarr:latest
    ```
 
    Or with Docker Compose, using a `docker-compose.yml` in the same folder:
@@ -167,7 +167,7 @@ PlexyTrack is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsb
    ```yaml
    services:
      plexytrack:
-       image: ghcr.io/rfsbraz/plexytrack:latest
+       image: ghcr.io/rfsbraz/simklarr:latest
        restart: unless-stopped
        ports:
          - "5030:5030"
@@ -189,7 +189,7 @@ Once configured, PlexyTrack will keep your libraries in sync on the schedule you
 
 - The image runs as an unprivileged user (UID/GID 1000), so the `config` and `state` folders must be writable by it. If you mounted folders that were created by root, or you are upgrading from an image that ran as root, run `chown -R 1000:1000 config state` once. To run as another user, pass `--user UID:GID` (or `user:` in Compose) and give that user the same access.
 - The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `PLEXYTRACK_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
-- Pin a version tag such as `ghcr.io/rfsbraz/plexytrack:0.5.7` instead of `latest` if you want upgrades to be deliberate.
+- Pin a version tag such as `ghcr.io/rfsbraz/simklarr:0.5.7` instead of `latest` if you want upgrades to be deliberate.
 
 ### Collections and watchlists
 
