@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>PlexyTrack</Name>
-  <Repository>ghcr.io/rfsbraz/plexytrack</Repository>
-  <Registry>https://github.com/rfsbraz/plexytrack/pkgs/container/plexytrack</Registry>
+  <Repository>ghcr.io/rfsbraz/simklarr</Repository>
+  <Registry>https://github.com/rfsbraz/plexytrack/pkgs/container/simklarr</Registry>
   <Maintainer>rfsbraz</Maintainer>
   <Branch>
     <Tag>latest</Tag>
