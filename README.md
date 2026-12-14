@@ -117,6 +117,8 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 |---|---|---|
 | `PLEXYTRACK_CONFIG_DIR` | `/config` | Where tokens, `settings.json` and credentials are stored. Must be a mounted volume. |
 | `PLEXYTRACK_STATE_DIR` | `/state` | Where sync state is stored. Must be a mounted volume. |
+| `PUID` | `1000` | User ID the app runs as. Ownership of `/config` and `/state` is set to it on start. |
+| `PGID` | `1000` | Group ID the app runs as. |
 | `TZ` | `Europe/Madrid` in the compose file | Timezone for log timestamps. |
 | `PLEX_VERIFY_SSL` | `false` | Set to `true` to verify the Plex server certificate. |
 | `FLASK_SECRET_KEY` | random on each start | Session signing key. Set it to keep sessions across restarts. |
@@ -187,7 +189,7 @@ Once configured, PlexyTrack will keep your libraries in sync on the schedule you
 
 ### Container notes
 
-- The image runs as an unprivileged user (UID/GID 1000), so the `config` and `state` folders must be writable by it. If you mounted folders that were created by root, or you are upgrading from an image that ran as root, run `chown -R 1000:1000 config state` once. To run as another user, pass `--user UID:GID` (or `user:` in Compose) and give that user the same access.
+- The app does not run as root. On start the container gives `PUID:PGID` (default `1000:1000`) ownership of `/config` and `/state` when they do not already have it, then drops to that user. Existing folders owned by root keep working. Set `PUID` and `PGID` to match the owner of your folders if you want them to stay that way. If you start the container with `--user`, it runs as that user and changes nothing.
 - The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `PLEXYTRACK_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
 - Pin a version tag such as `ghcr.io/rfsbraz/simklarr:0.5.7` instead of `latest` if you want upgrades to be deliberate.
 
@@ -294,7 +296,7 @@ The template exposes the following fields. Fill them in directly from the Unraid
 
 > **Tip:** The **Trakt Redirect URI** and **Simkl Redirect URI** fields are hidden under **Advanced View** in the template. Leave them empty unless you need to override the auto-detected value (for example when accessing PlexyTrack through a reverse proxy).
 
-> **Permissions:** the container runs as UID/GID 1000. If the appdata folders already exist and are owned by another user, either run `chown -R 1000:1000 /mnt/user/appdata/plexytrack` once from the Unraid terminal, or add `--user 99:100` under **Extra Parameters** (Advanced View) and make sure `nobody` owns the folders.
+> **Permissions:** the template has two advanced variables, **PUID** and **PGID**, both `1000` by default. The container gives that user ownership of the config and state folders on start. Set them to `99` and `100` to keep the folders owned by Unraid's `nobody:users`.
 
 ### After installing
 
@@ -336,7 +338,7 @@ PLEXYTRACK_CONFIG_DIR=/config
 PLEXYTRACK_STATE_DIR=/state
 ```
 
-Make sure `config/` and `state/` folders exist next to the compose file, owned by UID 1000 (see [Container notes](#container-notes)), so the
+Make sure `config/` and `state/` folders exist next to the compose file (see [Container notes](#container-notes) for `PUID` and `PGID`), so the
 container can persist its configuration and sync state.
 
 3. Start the application using Docker Compose. The default `docker-compose.yml`
