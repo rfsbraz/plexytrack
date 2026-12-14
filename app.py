@@ -576,8 +576,9 @@ def _is_oauth_callback_path(path: str) -> bool:
 
 def _request_target() -> str:
     """Current path plus query string, without a trailing "?"."""
-    target = request.full_path
-    return target[:-1] if target.endswith("?") else target
+    if request.query_string:
+        return request.path + "?" + request.query_string.decode("latin-1")
+    return request.path
 
 
 def login_required(f):

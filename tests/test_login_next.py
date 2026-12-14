@@ -103,6 +103,15 @@ def test_next_survives_login_post_without_query(client):
     assert dest.path + "?" + dest.query == original
 
 
+def test_next_keeps_question_mark_inside_query_value(client):
+    original = "/backup?message=Continue?"
+    resp = client.get(original)
+    assert resp.status_code == 302
+    loc = _location(resp)
+    assert loc.path == "/login"
+    assert parse_qs(loc.query).get("next") == [original]
+
+
 def test_login_without_next_goes_to_index(client):
     posted = _login(client)
     assert posted.status_code == 302
