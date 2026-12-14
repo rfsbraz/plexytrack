@@ -1,0 +1,79 @@
+"""The project is named Simklarr. Pages, headers and metadata say so."""
+
+import os
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+_TMP = tempfile.mkdtemp(prefix="simklarr_brand_")
+os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import app  # noqa: E402
+import simkl_utils  # noqa: E402
+
+CREDIT = "forked from jorgepb96/plexytrack by Drakonis96"
+NOTICE = (
+    "Trakt support has been removed. I don't agree with the direction Trakt has taken, "
+    "so this project only syncs Plex with Simkl. If you need Trakt, the last upstream "
+    "release (v0.5.7) still has it."
+)
+
+
+def test_app_name_and_user_agent():
+    assert app.APP_NAME == "Simklarr"
+    assert simkl_utils.APP_NAME == "Simklarr"
+    assert app.USER_AGENT.startswith("Simklarr / ")
+    assert simkl_utils.USER_AGENT.startswith("Simklarr / ")
+
+
+def test_server_header_and_page_titles():
+    client = app.app.test_client()
+    resp = client.get("/login")
+    assert resp.headers["Server"] == "Simklarr"
+    assert "<title>Simklarr - Login</title>" in resp.get_data(as_text=True)
+
+    with client.session_transaction() as session:
+        session["authenticated"] = True
+    for path, title in (("/", "Sync"), ("/config", "Tracker Login"), ("/settings", "Settings")):
+        html = client.get(path).get_data(as_text=True)
+        assert "plexytrack" not in html.lower().replace("drakonis96/plexytrack", ""), path
+        assert f"<title>Simklarr - {title}" in html, path
+
+
+def test_readme_notice_then_name_and_credit():
+    text = (ROOT / "README.md").read_text()
+    assert text.startswith(NOTICE)
+    assert "# Simklarr" in text
+    assert CREDIT in text
+    assert "ghcr.io/rfsbraz/simklarr" in text
+
+
+def test_compose_uses_simklarr_image():
+    text = (ROOT / "docker-compose.yml").read_text()
+    assert "image: ghcr.io/rfsbraz/simklarr" in text
+    assert "drakonis96/plexytrack" not in text
+
+
+def test_unraid_template_renamed():
+    assert not (ROOT / "unraid-template" / "plexytrack.xml").exists()
+    tree = ET.parse(ROOT / "unraid-template" / "simklarr.xml").getroot()
+    text = lambda tag: tree.find(tag).text  # noqa: E731
+    assert text("Name") == "Simklarr"
+    assert text("Repository") == "ghcr.io/rfsbraz/simklarr"
+    assert text("Registry") == "https://github.com/rfsbraz/simklarr/pkgs/container/simklarr"
+    assert text("Support") == "https://github.com/rfsbraz/simklarr/issues"
+    assert text("Project") == "https://github.com/rfsbraz/simklarr"
+    assert text("ReadMe") == "https://github.com/rfsbraz/simklarr/blob/main/README.md"
+    assert text("TemplateURL") == (
+        "https://raw.githubusercontent.com/rfsbraz/simklarr/main/unraid-template/simklarr.xml"
+    )
+    assert text("Icon") == "https://raw.githubusercontent.com/rfsbraz/simklarr/main/static/logo2.png"
+    assert CREDIT in text("Overview")
+    # Existing installs keep their appdata folders.
+    paths = [c.get("Default") for c in tree.findall("Config") if c.get("Type") == "Path"]
+    assert all("appdata/plexytrack/" in p for p in paths)

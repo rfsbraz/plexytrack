@@ -1,14 +1,12 @@
 services:
-  app:
-    image: drakonis96/plexytrack
+  simklarr:
+    image: ghcr.io/rfsbraz/simklarr
     ports:
       - "5030:5030"
     env_file:
       - .env
     environment:
       TZ: ${TZ:-Europe/Madrid}
-      PLEXYTRACK_CONFIG_DIR: ${PLEXYTRACK_CONFIG_DIR:-/config}
-      PLEXYTRACK_STATE_DIR: ${PLEXYTRACK_STATE_DIR:-/state}
       PLEX_BASEURL: ${PLEX_BASEURL}
       PLEX_TOKEN: ${PLEX_TOKEN}
       SIMKL_CLIENT_ID: ${SIMKL_CLIENT_ID}

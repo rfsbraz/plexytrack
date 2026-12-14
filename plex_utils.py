@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Dict, Optional, Set, Tuple
 
 from utils import (
+    env_get,
     _parse_guid_value,
     get_show_from_library,
     imdb_guid,
@@ -27,8 +28,8 @@ _show_guid_cache: Dict[str, Optional[str]] = {}
 _ratings_cache: Dict[str, Dict[str, float]] = {}
 
 # Paths for persistent state storage
-CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR", "/config")
-STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR", "/state")
+CONFIG_DIR = env_get("SIMKLARR_CONFIG_DIR", "/config")
+STATE_DIR = env_get("SIMKLARR_STATE_DIR", "/state")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 LEGACY_STATE_FILE = os.path.join(CONFIG_DIR, "state.json")
 STATE_SCHEMA_VERSION = 2

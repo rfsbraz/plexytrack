@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Tuple, Union
 import requests
 
 from utils import (
+    env_get,
     guid_to_ids,
     normalize_year,
     simkl_episode_key,
@@ -23,11 +24,11 @@ from utils import (
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "PlexyTrack"
+APP_NAME = "Simklarr"
 APP_VERSION = "v0.5.7"
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
-CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR", "/config")
-STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR", "/state")
+CONFIG_DIR = env_get("SIMKLARR_CONFIG_DIR", "/config")
+STATE_DIR = env_get("SIMKLARR_STATE_DIR", "/state")
 AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 # Snapshot of the last ``/sync/activities`` payload seen during a sync, used to
 # skip Simkl -> Plex pulls when a category has not changed.

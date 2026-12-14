@@ -1,15 +1,17 @@
 Trakt support has been removed. I don't agree with the direction Trakt has taken, so this project only syncs Plex with Simkl. If you need Trakt, the last upstream release (v0.5.7) still has it.
 
-# PlexyTrack
+# Simklarr
+
+Simklarr, forked from jorgepb96/plexytrack by Drakonis96.
 
 <p align="center">
-  <img src="static/logo2.png" alt="PlexyTrack Logo" width="200" />
+  <img src="static/logo2.png" alt="Simklarr Logo" width="200" />
 </p>
 
 This project synchronizes your Plex library with Simkl. Besides watched history it can optionally sync library membership, ratings, watchlists, playback progress ("continue watching") and discovery collections. A small Flask web interface lets you choose which features to enable and configure the sync interval. Items that are manually marked as watched in Plex are detected as well.
 The recommended sync interval is **at least 60 minutes**. Shorter intervals generally do not provide any benefit, and you can even synchronize once every 24 hours to reduce the load on your server and the API.
 
-> **First login:** PlexyTrack ships with a default account **`admin` / `admin`**. On your first sign-in you are **forced to change the password** before you can use the app. Do this before exposing PlexyTrack to the internet — see [Exposing PlexyTrack to the internet](#exposing-plexytrack-to-the-internet).
+> **First login:** Simklarr ships with a default account **`admin` / `admin`**. On your first sign-in you are **forced to change the password** before you can use the app. Do this before exposing Simklarr to the internet — see [Exposing Simklarr to the internet](#exposing-simklarr-to-the-internet).
 
 ## Features
 
@@ -31,7 +33,7 @@ The recommended sync interval is **at least 60 minutes**. Shorter intervals gene
 - [Requirements](#requirements)
 - [Collections and watchlists](#collections-and-watchlists)
 - [Live sync](#live-sync)
-- [Exposing PlexyTrack to the internet](#exposing-plexytrack-to-the-internet)
+- [Exposing Simklarr to the internet](#exposing-simklarr-to-the-internet)
 - [Getting a Plex token](#getting-a-plex-token)
 - [Getting Simkl API credentials](#getting-simkl-api-credentials)
 - [Running on Unraid](#running-on-unraid)
@@ -81,17 +83,21 @@ If you want to remove saved tokens, the Config page also provides a **Clear Conf
 
 All sync options and the chosen Plex user are saved to `settings.json` and
 `selected_user.json` so your configuration persists across restarts.
-When running PlexyTrack in Docker, mount host directories for `/config` and
+When running Simklarr in Docker, mount host directories for `/config` and
 `/state` so tokens, settings, and sync state survive container re-creation.
 
 
 When specifying a custom redirect URI, ensure the same value is configured in
 your Simkl application and passed via the `SIMKL_REDIRECT_URI` environment
 variable.
-PlexyTrack now honours the `X-Forwarded-Proto` and `X-Forwarded-Host` headers,
+Simklarr now honours the `X-Forwarded-Proto` and `X-Forwarded-Host` headers,
 so when running behind a reverse proxy the correct redirect URI is detected
 automatically. Set a redirect URI explicitly only when you need to override the
 auto-detected value.
+
+The old `PLEXYTRACK_*` names (for example `PLEXYTRACK_CONFIG_DIR`) still work.
+When both are set, the `SIMKLARR_*` value wins. The container paths `/config`
+and `/state` are unchanged, so existing installs keep their data.
 
 The application uses `plexapi` version 4.15 or newer (but below 5).
 
@@ -100,7 +106,7 @@ If you don't already have the Simkl credentials, please see the next sections on
 ## Quick Start
 
 1. Install **Docker Desktop** (Windows/macOS) or `docker` and `docker-compose` (Linux).
-2. [Download]([https://github.com/](https://github.com/Drakonis96/plexytrack)) or clone this repository and open a terminal inside the folder.
+2. [Download](https://github.com/rfsbraz/simklarr) or clone this repository and open a terminal inside the folder.
 3. Create a file named `.env` and paste your Plex and Simkl details as shown below:
 
    ```
@@ -123,7 +129,7 @@ If you don't already have the Simkl credentials, please see the next sections on
 
 5. Open `http://localhost:5030` in your browser and follow the on‑screen steps to authorize Simkl and select the Plex user you want to sync.
 
-Once configured, PlexyTrack will keep your libraries in sync on the schedule you choose.
+Once configured, Simklarr will keep your libraries in sync on the schedule you choose.
 
 ### Collections and watchlists
 
@@ -131,15 +137,15 @@ Once configured, PlexyTrack will keep your libraries in sync on the schedule you
 
 ### Live sync
 
-When **Live Sync** is enabled on the main page, PlexyTrack will start a
+When **Live Sync** is enabled on the main page, Simklarr will start a
 webhook endpoint at `/webhook`. Configure a Plex Webhook to call this URL and
 the application will trigger an immediate sync whenever an event is received.
 The received payload is also forwarded to
 Simkl's own `sync/plex/webhook` endpoint for instant updates.
 
-## Exposing PlexyTrack to the internet
+## Exposing Simklarr to the internet
 
-PlexyTrack has its own login and is hardened for exposure behind a reverse
+Simklarr has its own login and is hardened for exposure behind a reverse
 proxy (Nginx/Traefik/Caddy). The app emits security headers (CSP,
 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
 `Permissions-Policy`, and HSTS on HTTPS), rate-limits logins (5 attempts / 5
@@ -151,19 +157,19 @@ Before you expose it publicly, do the following:
 
 1. **Change the default password.** On first login the app forces this; do not
    skip it.
-2. **Serve over HTTPS at the proxy** and set `PLEXYTRACK_SECURE_COOKIES=true` so
+2. **Serve over HTTPS at the proxy** and set `SIMKLARR_SECURE_COOKIES=true` so
    session/CSRF cookies get the `Secure` flag.
 3. **Set `FLASK_SECRET_KEY`** to a long random string (e.g.
    `python -c "import secrets; print(secrets.token_hex(32))"`). Without it a new
    key is generated on every restart, logging everyone out.
-4. **Set `PLEXYTRACK_TRUSTED_PROXY_COUNT`** to the number of proxies in front of
+4. **Set `SIMKLARR_TRUSTED_PROXY_COUNT`** to the number of proxies in front of
    the app (usually `1`) so login rate limiting sees the real client IP.
-5. **Set `PLEXYTRACK_ALLOWED_HOSTS`** to your domain(s) to reject Host-header
-   spoofing, e.g. `PLEXYTRACK_ALLOWED_HOSTS=plexytrack.example.com`.
+5. **Set `SIMKLARR_ALLOWED_HOSTS`** to your domain(s) to reject Host-header
+   spoofing, e.g. `SIMKLARR_ALLOWED_HOSTS=simklarr.example.com`.
 6. **Only let the proxy reach the container.** Don't publish port 5030 directly
    to the internet — bind it to the proxy's internal network so the app is never
    reachable except through the proxy.
-7. **Set `PLEXYTRACK_WEBHOOK_TOKEN`** if you use Live Sync, so only your Plex
+7. **Set `SIMKLARR_WEBHOOK_TOKEN`** if you use Live Sync, so only your Plex
    server can trigger syncs (`/webhook?token=YOUR_SECRET`).
 
 On startup the app logs a **security self-check** that flags any of the above
@@ -184,16 +190,16 @@ that still needs attention.
 1. Sign in to your Simkl account and visit <https://simkl.com/apps>.
 2. Click **Create new app**, provide any name and set the redirect URL to match `http://localhost:5030/oauth/simkl` or your `SIMKL_REDIRECT_URI`.
 3. After saving the app you will see a **Client ID** and **Client Secret**. Keep them handy.
-4. Open PlexyTrack and from the **Config.** tab choose **Configure** under Simkl to authorize the app.
+4. Open Simklarr and from the **Config.** tab choose **Configure** under Simkl to authorize the app.
 
 
 ## Running on Unraid
 
-PlexyTrack is available as a Community Applications template for Unraid.
+Simklarr is available as a Community Applications template for Unraid.
 
 ### Installing from Community Applications
 
-1. Open the **Apps** tab in Unraid and search for **PlexyTrack**.
+1. Open the **Apps** tab in Unraid and search for **Simklarr**.
 2. Click **Install** to open the template configuration screen.
 
 ### Template fields
@@ -203,7 +209,7 @@ The template exposes the following fields. Fill them in directly from the Unraid
 | Field | Container Variable | Where to get it | Required |
 |---|---|---|---|
 | **Web UI Port** | `5030` (TCP) | Default is `5030`. Change only if the port conflicts with another container. | Yes |
-| **Config Directory** | `/config` → `/mnt/user/appdata/plexytrack/config` | Stores OAuth tokens and `settings.json`. Keep the default path or choose your own appdata location. | Yes |
+| **Config Directory** | `/config` → `/mnt/user/appdata/plexytrack/config` | Stores OAuth tokens and `settings.json`. Keep the default path or choose your own appdata location. The default folder is still named `plexytrack` so existing installs carry over. | Yes |
 | **State Directory** | `/state` → `/mnt/user/appdata/plexytrack/state` | Stores sync state files. Keep the default path or choose your own appdata location. | Yes |
 | **Plex Server URL** | `PLEX_BASEURL` | The URL of your Plex server, e.g. `http://192.168.1.100:32400`. Use your server's LAN IP. | Yes |
 | **Plex Token** | `PLEX_TOKEN` | Your Plex authentication token. See [Getting a Plex token](#getting-a-plex-token). | Yes |
@@ -211,13 +217,13 @@ The template exposes the following fields. Fill them in directly from the Unraid
 | **Simkl Client Secret** | `SIMKL_CLIENT_SECRET` | Same Simkl application page. | Yes |
 | **Timezone** | `TZ` | Your timezone, e.g. `America/New_York` or `Europe/London`. Defaults to `Europe/Madrid`. | No |
 
-> **Tip:** The **Simkl Redirect URI** field is hidden under **Advanced View** in the template. Leave them empty unless you need to override the auto-detected value (for example when accessing PlexyTrack through a reverse proxy).
+> **Tip:** The **Simkl Redirect URI** field is hidden under **Advanced View** in the template. Leave them empty unless you need to override the auto-detected value (for example when accessing Simklarr through a reverse proxy).
 
 ### After installing
 
 1. Click **Apply** to create and start the container.
 2. Open the Web UI at `http://<your-unraid-ip>:5030`.
-3. Go to the **Config.** tab and click **Configure** under Simkl to authorize PlexyTrack. Follow the on-screen OAuth flow — no access tokens need to be pasted manually.
+3. Go to the **Config.** tab and click **Configure** under Simkl to authorize Simklarr. Follow the on-screen OAuth flow — no access tokens need to be pasted manually.
 4. Select the Plex user you want to sync from the **Users** tab.
 5. Back on the main page, set your desired sync interval and click **Schedule Sync**.
 
@@ -245,15 +251,15 @@ SIMKL_CLIENT_SECRET=YOUR_SIMKL_CLIENT_SECRET
 
 TZ=Europe/Madrid
 # Directories to store tokens, settings, and sync state
-PLEXYTRACK_CONFIG_DIR=/config
-PLEXYTRACK_STATE_DIR=/state
+SIMKLARR_CONFIG_DIR=/config
+SIMKLARR_STATE_DIR=/state
 ```
 
 Make sure `config/` and `state/` folders exist next to the compose file so the
 container can persist its configuration and sync state.
 
 3. Start the application using Docker Compose. The default `docker-compose.yml`
-   pulls the image from Docker Hub:
+   pulls the image from the GitHub Container Registry (`ghcr.io/rfsbraz/simklarr`):
 
 ```
 docker-compose up -d
@@ -280,7 +286,7 @@ without a full rescan.
 
 ## User Selection
 
-When using PlexyTrack with multiple Plex users (owner and managed users), you can choose which user's viewing history to synchronize.
+When using Simklarr with multiple Plex users (owner and managed users), you can choose which user's viewing history to synchronize.
 
 After selecting a user, you'll see a confirmation message indicating that the user was selected successfully. Each user's history is synchronized independently and always with a **full sync** to ensure complete data integrity across Plex and Simkl.
 
@@ -298,7 +304,7 @@ Simkl Collection is always one-way: **Plex → Simkl Plan to Watch**. Simkl Cust
 
 ## Screenshots
 
-Below are a few images of the PlexyTrack web interface.
+Below are a few images of the Simklarr web interface.
 
 <p align="center">
   <img src="screenshots/Screenshot%201.png" alt="Screenshot 1" width="400" />

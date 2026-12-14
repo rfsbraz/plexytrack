@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PlexyTrackt – Synchronizes Plex watched history with Simkl.
+Simklarr – Synchronizes Plex watched history with Simkl.
 
 • Compatible with PlexAPI ≥ 4.15
 • Safe conversion of ``viewedAt`` (datetime, numeric timestamp or string)
@@ -50,6 +50,7 @@ from getpass import getpass
 MyPlexAccount.METADATA = MyPlexAccount.DISCOVER
 
 from utils import (
+    env_get,
     to_iso_z,
     normalize_year,
     _parse_guid_value,
@@ -99,12 +100,12 @@ from simkl_utils import (
 # --------------------------------------------------------------------------- #
 # LOGGING
 # --------------------------------------------------------------------------- #
-# Log level is configurable via PLEXYTRACK_LOG_LEVEL (DEBUG/INFO/WARNING/ERROR);
+# Log level is configurable via SIMKLARR_LOG_LEVEL (DEBUG/INFO/WARNING/ERROR);
 # defaults to INFO. The format includes the module name so it is clear whether a
 # line comes from the web app, the Simkl client or the Plex helpers.
 _LOG_LEVEL = getattr(
     logging,
-    os.environ.get("PLEXYTRACK_LOG_LEVEL", "INFO").strip().upper(),
+    env_get("SIMKLARR_LOG_LEVEL", "INFO").strip().upper(),
     logging.INFO,
 )
 
@@ -127,9 +128,9 @@ root_logger.addHandler(console_handler)
 
 # In-memory ring buffer that mirrors the log stream so the web UI can display
 # recent activity live (see the "Logs" page). The buffer size is configurable
-# via PLEXYTRACK_LOG_BUFFER (number of most recent lines to keep).
+# via SIMKLARR_LOG_BUFFER (number of most recent lines to keep).
 try:
-    _LOG_BUFFER_MAXLEN = max(100, int(os.environ.get("PLEXYTRACK_LOG_BUFFER", "2000")))
+    _LOG_BUFFER_MAXLEN = max(100, int(env_get("SIMKLARR_LOG_BUFFER", "2000")))
 except (TypeError, ValueError):
     _LOG_BUFFER_MAXLEN = 2000
 
@@ -198,7 +199,7 @@ logging.getLogger("werkzeug").setLevel(logging.WARNING)
 # --------------------------------------------------------------------------- #
 # APPLICATION INFO
 # --------------------------------------------------------------------------- #
-APP_NAME = "PlexyTrack"
+APP_NAME = "Simklarr"
 APP_VERSION = "v0.5.7"
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
 
@@ -210,7 +211,7 @@ app = Flask(__name__)
 
 def _env_flag(name: str, default: bool = False) -> bool:
     """Parse a boolean-ish environment variable."""
-    val = os.environ.get(name)
+    val = env_get(name)
     if val is None:
         return default
     return val.strip().lower() in ("1", "true", "yes", "on")
@@ -219,7 +220,7 @@ def _env_flag(name: str, default: bool = False) -> bool:
 def _env_int(name: str, default: int) -> int:
     """Parse an integer environment variable, falling back on bad input."""
     try:
-        raw = os.environ.get(name)
+        raw = env_get(name)
         if raw is None or raw.strip() == "":
             return default
         return int(raw.strip())
@@ -235,27 +236,27 @@ def _env_int(name: str, default: int) -> int:
 # rate limiting behind Nginx/Traefik/Caddy/etc.). Default 0 means the header is
 # NOT trusted, so a directly-exposed instance cannot be tricked into accepting a
 # spoofed X-Forwarded-For value. Set to the exact number of proxies you run.
-TRUSTED_PROXY_COUNT = _env_int("PLEXYTRACK_TRUSTED_PROXY_COUNT", 0)
+TRUSTED_PROXY_COUNT = _env_int("SIMKLARR_TRUSTED_PROXY_COUNT", 0)
 
 # Mark session/CSRF cookies as Secure (HTTPS-only). Enable when the app is
 # served over HTTPS (strongly recommended for internet-exposed deployments).
 # Left off by default so plain-HTTP LAN access keeps working out of the box.
-SECURE_COOKIES = _env_flag("PLEXYTRACK_SECURE_COOKIES", False)
+SECURE_COOKIES = _env_flag("SIMKLARR_SECURE_COOKIES", False)
 
 # Optional shared secret required by the Plex webhook endpoint. When set,
 # incoming webhook requests must present ?token=<secret> (or an
 # X-Webhook-Token header). Unset keeps the endpoint open (backward compatible).
-WEBHOOK_TOKEN = os.environ.get("PLEXYTRACK_WEBHOOK_TOKEN", "").strip()
+WEBHOOK_TOKEN = env_get("SIMKLARR_WEBHOOK_TOKEN", "").strip()
 
 # Password policy. Minimum length is enforced on every new/changed password.
 # MAX guards the hashing routine against denial-of-service via huge inputs.
-MIN_PASSWORD_LENGTH = _env_int("PLEXYTRACK_MIN_PASSWORD_LENGTH", 8)
+MIN_PASSWORD_LENGTH = _env_int("SIMKLARR_MIN_PASSWORD_LENGTH", 8)
 MAX_PASSWORD_LENGTH = 1024
 
 # Maximum accepted request-body size (MB). Protects endpoints such as
 # /backup/restore (which parses an uploaded JSON file) from memory-exhaustion
 # via oversized uploads; Flask returns 413 for anything larger.
-MAX_CONTENT_LENGTH_MB = _env_int("PLEXYTRACK_MAX_UPLOAD_MB", 32)
+MAX_CONTENT_LENGTH_MB = _env_int("SIMKLARR_MAX_UPLOAD_MB", 32)
 
 # Optional comma-separated allowlist of Host header values the app answers to.
 # When set, requests with any other Host are rejected — a defence against
@@ -263,15 +264,15 @@ MAX_CONTENT_LENGTH_MB = _env_int("PLEXYTRACK_MAX_UPLOAD_MB", 32)
 # Unset = accept any Host (backward compatible).
 ALLOWED_HOSTS = tuple(
     h.strip().lower()
-    for h in os.environ.get("PLEXYTRACK_ALLOWED_HOSTS", "").split(",")
+    for h in env_get("SIMKLARR_ALLOWED_HOSTS", "").split(",")
     if h.strip()
 )
 
 # HSTS is emitted only on responses that are actually served over HTTPS
 # (request.is_secure respects X-Forwarded-Proto behind the proxy), so it is safe
 # to leave enabled even for plain-HTTP LAN access.
-HSTS_ENABLED = _env_flag("PLEXYTRACK_HSTS", True)
-HSTS_MAX_AGE = _env_int("PLEXYTRACK_HSTS_MAX_AGE", 31536000)  # 1 year
+HSTS_ENABLED = _env_flag("SIMKLARR_HSTS", True)
+HSTS_MAX_AGE = _env_int("SIMKLARR_HSTS_MAX_AGE", 31536000)  # 1 year
 
 # CSRF protection settings
 CSRF_COOKIE_NAME = "plexytrack_csrf"
@@ -314,8 +315,8 @@ SYNC_RECOMMENDATIONS = False  # materialize recommendations/trending as Plex col
 LIVE_SYNC = False
 SYNC_PROVIDER = "none"  # simkl | none
 
-CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR") or "/config"
-STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR") or "/state"
+CONFIG_DIR = env_get("SIMKLARR_CONFIG_DIR", "/config")
+STATE_DIR = env_get("SIMKLARR_STATE_DIR", "/state")
 AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 PROVIDER_FILE = os.path.join(CONFIG_DIR, "provider.json")
@@ -421,7 +422,7 @@ SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
 
 
 # --------------------------------------------------------------------------- #
-# USER AUTHENTICATION (PlexyTrack login)
+# USER AUTHENTICATION (Simklarr login)
 # --------------------------------------------------------------------------- #
 _login_attempts: Dict[str, list] = {}  # IP → list of timestamps
 _LOGIN_MAX_ATTEMPTS = 5
@@ -683,7 +684,7 @@ def _security_headers(response):
             f"max-age={HSTS_MAX_AGE}; includeSubDomains"
         )
     # Reduce framework/version disclosure.
-    response.headers["Server"] = "PlexyTrack"
+    response.headers["Server"] = "Simklarr"
     return response
 
 
@@ -2278,7 +2279,7 @@ def api_logs():
 @app.route("/webhook", methods=["POST"])
 def plex_webhook():
     """Handle Plex webhook events for live synchronization."""
-    # Optional shared-secret gate. Only enforced when PLEXYTRACK_WEBHOOK_TOKEN
+    # Optional shared-secret gate. Only enforced when SIMKLARR_WEBHOOK_TOKEN
     # is configured, so existing setups keep working unchanged.
     if WEBHOOK_TOKEN:
         provided = request.args.get("token") or request.headers.get(
@@ -2792,7 +2793,7 @@ def api_get_user_history():
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    """Log out from PlexyTrack session only. Does NOT disconnect from Plex/Simkl."""
+    """Log out from Simklarr session only. Does NOT disconnect from Plex/Simkl."""
     session.pop("authenticated", None)
     session.pop("auth_user", None)
     return jsonify({"success": True, "message": "Successfully logged out", "redirect": "/login"})
@@ -3341,22 +3342,22 @@ def _log_exposure_warnings() -> None:
         )
     if not SECURE_COOKIES:
         warnings.append(
-            "PLEXYTRACK_SECURE_COOKIES is off: enable it when serving over HTTPS "
+            "SIMKLARR_SECURE_COOKIES is off: enable it when serving over HTTPS "
             "so session/CSRF cookies get the Secure flag."
         )
     if TRUSTED_PROXY_COUNT == 0:
         warnings.append(
-            "PLEXYTRACK_TRUSTED_PROXY_COUNT is 0: behind a reverse proxy set it to "
+            "SIMKLARR_TRUSTED_PROXY_COUNT is 0: behind a reverse proxy set it to "
             "the number of proxies so login rate-limiting sees the real client IP."
         )
     if not ALLOWED_HOSTS:
         warnings.append(
-            "PLEXYTRACK_ALLOWED_HOSTS is unset: set it to your domain to reject "
+            "SIMKLARR_ALLOWED_HOSTS is unset: set it to your domain to reject "
             "Host-header spoofing. Also ensure only the proxy can reach the app."
         )
     if not WEBHOOK_TOKEN:
         warnings.append(
-            "PLEXYTRACK_WEBHOOK_TOKEN is unset: the /webhook endpoint is open. Set "
+            "SIMKLARR_WEBHOOK_TOKEN is unset: the /webhook endpoint is open. Set "
             "a token so only your Plex server can trigger live syncs."
         )
     creds = load_credentials()
@@ -3382,7 +3383,7 @@ def startup_init() -> None:
     volume/credential/token setup and security self-check.
     """
     global SAFE_MODE
-    logger.info("Starting PlexyTrackt application")
+    logger.info("Starting Simklarr application")
     ensure_directory(CONFIG_DIR)
     ensure_directory(STATE_DIR)
     verify_volume(CONFIG_DIR, "config")
