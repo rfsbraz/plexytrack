@@ -18,6 +18,22 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt pytest
-      # These two modules test Trakt favourites/hidden/check-in and Simkl
-      # history removal helpers that no longer exist, so they fail on main.
-      - run: python -m pytest -q --ignore=tests/test_new_features.py --ignore=tests/test_simkl_features.py
+      # test_simkl_features.py fails at import (remove_simkl_history is gone) and
+      # 14 tests in test_new_features.py cover removed Trakt features. Both fail on main.
+      - run: >
+          python -m pytest -q
+          --ignore=tests/test_simkl_features.py
+          --deselect=tests/test_new_features.py::TestGetTraktFavorites::test_returns_favorites
+          --deselect=tests/test_new_features.py::TestGetTraktFavorites::test_returns_empty_on_failure
+          --deselect=tests/test_new_features.py::TestSyncFavoritesPlexToTrakt::test_syncs_collection_items_as_favorites
+          --deselect=tests/test_new_features.py::TestSyncFavoritesPlexToTrakt::test_no_collection_no_request
+          --deselect=tests/test_new_features.py::TestGetTraktHiddenItems::test_returns_hidden_items
+          --deselect=tests/test_new_features.py::TestGetTraktHiddenItems::test_returns_empty_on_error
+          --deselect=tests/test_new_features.py::TestSyncHiddenToPlex::test_creates_dropped_collection
+          --deselect=tests/test_new_features.py::TestTraktCheckin::test_checkin_success
+          --deselect=tests/test_new_features.py::TestTraktCheckin::test_checkin_conflict_returns_false
+          --deselect=tests/test_new_features.py::TestTraktCheckin::test_checkin_cancel
+          --deselect=tests/test_new_features.py::TestSettingsPersistence::test_save_includes_new_fields
+          --deselect=tests/test_new_features.py::TestSettingsPersistence::test_load_reads_new_fields
+          --deselect=tests/test_new_features.py::TestSyncIntegration::test_collection_import_called_when_direction_service_to_plex
+          --deselect=tests/test_new_features.py::TestSyncIntegration::test_new_sync_features_in_sync_function
