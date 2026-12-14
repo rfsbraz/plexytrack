@@ -1164,7 +1164,13 @@ def get_simkl_history(
         "GET",
         "/sync/all-items",
         headers,
-        params={"extended": "full", "episode_watched_at": "yes"},
+        # Without include_all_episodes, completed and dropped shows come back
+        # with no episodes.
+        params={
+            "extended": "full",
+            "episode_watched_at": "yes",
+            "include_all_episodes": "yes",
+        },
     )
     data = resp.json()
     if data and isinstance(data, dict):

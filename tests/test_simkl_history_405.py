@@ -84,6 +84,18 @@ class FakeSimkl:
     def __init__(self):
         self.calls = []
 
+    @staticmethod
+    def _all_items(params):
+        """Like Simkl: completed and dropped items carry no episodes by default."""
+        if params.get("include_all_episodes") in ("yes", "original"):
+            return ALL_ITEMS
+        payload = jsonlib.loads(jsonlib.dumps(ALL_ITEMS))
+        for items in payload.values():
+            for item in items:
+                if item["status"] in ("completed", "dropped"):
+                    item.pop("seasons", None)
+        return payload
+
     def __call__(self, method, url, headers=None, timeout=None, params=None, json=None, **kwargs):
         path = url.replace("https://api.simkl.com", "")
         self.calls.append((method.upper(), path))
@@ -95,7 +107,11 @@ class FakeSimkl:
             resp._content = b'{"error":"method_not_allowed","message":"Use POST"}'
         elif path in ("/sync/activities", "/sync/all-items"):
             resp.status_code = 200
-            payload = {"all": "2026-01-01T00:00:00Z"} if path == "/sync/activities" else ALL_ITEMS
+            payload = (
+                {"all": "2026-01-01T00:00:00Z"}
+                if path == "/sync/activities"
+                else self._all_items(params or {})
+            )
             resp._content = jsonlib.dumps(payload).encode()
         else:
             resp.status_code = 404
