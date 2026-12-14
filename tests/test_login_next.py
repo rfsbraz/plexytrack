@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -61,9 +62,17 @@ def test_oauth_callback_keeps_code_when_logged_out(client, monkeypatch, path):
     monkeypatch.setattr(app_module, "exchange_code_for_tokens", fake_trakt)
     monkeypatch.setattr(app_module, "save_provider", lambda *a, **k: None)
 
+    service = path.rsplit("/", 1)[1]
+    # The callback needs the state from an authorize step started in this session.
+    client.post("/login", data={"username": USERNAME, "password": PASSWORD})
+    with client.session_transaction() as sess:
+        sess["oauth_states"] = {
+            service: {"state": "xyz", "created": time.time()}
+        }
+        sess.pop("authenticated", None)
+
     resp = client.get(path + "?code=abc123&state=xyz")
 
-    service = path.rsplit("/", 1)[1]
     assert seen == [(service, "abc123")]
     location = resp.headers.get("Location", "")
     assert urlsplit(location).path != "/login"

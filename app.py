@@ -9,7 +9,7 @@ PlexyTrackt – Synchronizes Plex watched history with Trakt.
 """
 
 import os
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import json
 import logging
 import secrets
@@ -579,6 +579,47 @@ def _request_target() -> str:
     if request.query_string:
         return request.path + "?" + request.query_string.decode("latin-1")
     return request.path
+
+
+OAUTH_STATE_TTL_SECONDS = 10 * 60
+_OAUTH_STATE_SESSION_KEY = "oauth_states"
+
+
+def start_oauth_state(service: str) -> str:
+    """Create a single-use OAuth state for `service` and keep it in the session.
+
+    The state goes on the provider authorize URL and must come back on the
+    callback, so a callback this browser did not start is rejected.
+    """
+    state = secrets.token_urlsafe(32)
+    states = dict(session.get(_OAUTH_STATE_SESSION_KEY) or {})
+    states[service] = {"state": state, "created": time.time()}
+    session[_OAUTH_STATE_SESSION_KEY] = states
+    return state
+
+
+def check_oauth_state(service: str, received: str) -> bool:
+    """Return True if `received` matches the state started for `service`.
+
+    The stored state is removed on every check, so it works once. Missing,
+    wrong and expired states return False.
+    """
+    states = dict(session.get(_OAUTH_STATE_SESSION_KEY) or {})
+    stored = states.pop(service, None)
+    session[_OAUTH_STATE_SESSION_KEY] = states
+    if not isinstance(stored, dict):
+        return False
+    expected = stored.get("state")
+    created = stored.get("created")
+    if not received or not isinstance(expected, str) or not expected:
+        return False
+    if not hmac.compare_digest(
+        str(received).encode("utf-8"), expected.encode("utf-8")
+    ):
+        return False
+    if not isinstance(created, (int, float)):
+        return False
+    return time.time() - created <= OAUTH_STATE_TTL_SECONDS
 
 
 def login_required(f):
@@ -3080,6 +3121,24 @@ def oauth_callback(service: str):
     if service not in {"trakt", "simkl"}:
         return redirect(url_for("oauth_index"))
     code = request.args.get("code", "")
+    error = None
+
+    # The callback is reachable without a login, so only accept a code that
+    # comes back with the state created when this session started authorize.
+    if code and not check_oauth_state(service, request.args.get("state", "")):
+        logger.warning(
+            "Rejected %s OAuth callback with a missing, wrong or expired state from %s",
+            service, _client_ip(),
+        )
+        return render_template(
+            "oauth.html",
+            service=service.capitalize(),
+            code=None,
+            error=(
+                "The authorization state is missing, invalid, expired or already "
+                "used. Start the connection again from the Tracker Login page."
+            ),
+        ), 400
 
     # Auto-exchange the code for tokens immediately
     if code:
@@ -3107,6 +3166,7 @@ def oauth_callback(service: str):
         "oauth.html",
         service=service.capitalize(),
         code=code,
+        error=error,
     )
 
 
@@ -3188,12 +3248,14 @@ def authorize_service(service: str):
             "https://trakt.tv/oauth/authorize"
             f"?response_type=code&client_id={os.environ.get('TRAKT_CLIENT_ID')}"
             f"&redirect_uri={get_trakt_redirect_uri()}"
+            f"&state={quote(start_oauth_state('trakt'))}"
         )
     elif service == "simkl":
         auth_url = (
             "https://simkl.com/oauth/authorize"
             f"?response_type=code&client_id={os.environ.get('SIMKL_CLIENT_ID')}"
             f"&redirect_uri={get_simkl_redirect_uri()}"
+            f"&state={quote(start_oauth_state('simkl'))}"
         )
     else:
         return redirect(url_for("config_page"))
