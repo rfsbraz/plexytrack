@@ -137,3 +137,53 @@ class TestPerItemPlexAdd:
         assert added == ["Two", "Three"]
         assert a_to_plex == 2
         assert [r for r in caplog.records if r.levelname == "ERROR"], "real failures stay visible"
+
+
+class TestMediaTypeScope:
+    def test_plex_show_and_simkl_movie_with_same_tmdb_do_not_match(self, monkeypatch):
+        # TMDB numbers movies and shows separately, so 1399 can be both.
+        plex, account = _plex([_plex_item("Show", "show", "imdb://ttSHOW", "tmdb://1399")])
+        _simkl(monkeypatch, movies=[{"title": "Movie", "ids": {"imdb": "ttMOVIE", "tmdb": 1399}}])
+        sent = []
+        monkeypatch.setattr(su, "add_items_to_simkl_list", lambda *a, **k: sent.append(k))
+        lib_item = MagicMock()
+        monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: lib_item)
+
+        assert su.sync_watchlist_plex_simkl(plex, FH) == (1, 1)
+        assert sent[0]["shows"][0]["ids"] == {"imdb": "ttSHOW"}
+        account.addToWatchlist.assert_called_once_with([lib_item])
+
+    def test_plex_movie_and_simkl_show_with_same_tvdb_do_not_match(self, monkeypatch):
+        plex, account = _plex([_plex_item("Movie", "movie", "tvdb://77")])
+        _simkl(monkeypatch, shows=[{"title": "Show", "ids": {"tvdb": 77}}])
+        sent = []
+        monkeypatch.setattr(su, "add_items_to_simkl_list", lambda *a, **k: sent.append(k))
+        monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: MagicMock())
+
+        assert su.sync_watchlist_plex_simkl(plex, FH) == (1, 1)
+
+    def test_empty_id_guids_never_match(self, monkeypatch):
+        plex, _ = _plex([_plex_item("A", "movie", "tmdb://")])
+        _simkl(monkeypatch, movies=[{"title": "B", "ids": {"tmdb": ""}}])
+        monkeypatch.setattr(su, "add_items_to_simkl_list", lambda *a, **k: None)
+        monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: pytest.fail("empty ids must not be looked up"))
+
+        assert su.sync_watchlist_plex_simkl(plex, FH)[1] == 0
+
+
+class TestRateLimit:
+    def test_429_stops_the_batch_after_one_error(self, monkeypatch, caplog):
+        plex, account = _plex([])
+        account.addToWatchlist.side_effect = BadRequest(
+            "(429) too_many_requests https://discover.provider.plex.tv/actions/addToWatchlist; slow down"
+        )
+        _simkl(monkeypatch, movies=[{"title": str(i), "ids": {"imdb": f"tt{i}"}} for i in range(5)])
+        monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: MagicMock())
+        monkeypatch.setattr(su, "add_items_to_simkl_list", lambda *a, **k: None)
+
+        with caplog.at_level("DEBUG"):
+            _, a_to_plex = su.sync_watchlist_plex_simkl(plex, FH)
+
+        assert account.addToWatchlist.call_count == 1
+        assert a_to_plex == 0
+        assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1

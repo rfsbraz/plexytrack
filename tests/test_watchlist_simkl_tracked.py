@@ -111,3 +111,14 @@ def test_simkl_to_plex_only_copies_plan_to_watch(monkeypatch, status):
 
     assert su.sync_watchlist_plex_simkl(plex, FH) == (0, 0)
     account.addToWatchlist.assert_not_called()
+
+
+def test_tracked_movie_does_not_hide_show_with_same_tmdb(monkeypatch):
+    plex, _ = _plex([_plex_item("Show", "show", "tmdb://1399")])
+    sent = _spy(monkeypatch, {
+        "movies": [{"status": "completed", "movie": {"title": "Movie", "ids": {"tmdb": 1399}}}],
+        "shows": [],
+    })
+
+    assert su.sync_watchlist_plex_simkl(plex, FH) == (1, 0)
+    assert sent[0]["shows"][0]["ids"] == {"tmdb": 1399}
