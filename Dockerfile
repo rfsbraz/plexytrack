@@ -21,19 +21,17 @@ FROM python:3.12-slim
 
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Run as an unprivileged user. /config and /state are the mount points for the
-# volumes, so they exist and belong to that user even when nothing is mounted.
-RUN groupadd --gid 1000 app \
-    && useradd --uid 1000 --gid app --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir /config /state \
-    && chown app:app /config /state
+# /config and /state are the mount points for the volumes, so they exist even
+# when nothing is mounted. The entrypoint starts as root, gives PUID:PGID
+# (default 1000:1000) ownership of them, then runs the app as that user.
+RUN mkdir /config /state
 
 WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
 COPY . .
 
-USER app
+ENTRYPOINT ["/bin/sh", "/app/docker-entrypoint.sh"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "/app/healthcheck.py"]
