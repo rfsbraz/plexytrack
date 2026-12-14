@@ -131,6 +131,26 @@
     Mask="false">Europe/Madrid</Config>
 
   <Config
+    Name="PUID"
+    Target="PUID"
+    Default="1000"
+    Description="User ID the app runs as. Ownership of the config and state folders is set to this on start. Unraid's nobody user is 99."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">1000</Config>
+
+  <Config
+    Name="PGID"
+    Target="PGID"
+    Default="1000"
+    Description="Group ID the app runs as. Unraid's users group is 100."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">1000</Config>
+
+  <Config
     Name="Trakt Redirect URI"
     Target="TRAKT_REDIRECT_URI"
     Default=""
