@@ -141,6 +141,8 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 
 PlexyTrack is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
 
+> **Note:** the image is published with each release, and the first release has not been made yet. Until it is, `ghcr.io/rfsbraz/simklarr:latest` does not exist. To run PlexyTrack now, build it yourself with `docker compose -f docker-compose-local.yml up --build`.
+
 1. Install Docker (Docker Desktop on Windows and macOS, Docker Engine on Linux).
 2. Create a folder with two subfolders, `config` and `state`, and a `.env` file next to them with your Plex, Trakt or Simkl details:
 
@@ -195,7 +197,6 @@ Once configured, PlexyTrack will keep your libraries in sync on the schedule you
 
 - The app does not run as root. On start the container gives `PUID:PGID` (default `1000:1000`) ownership of `/config` and `/state` when they do not already have it, then drops to that user. Existing folders owned by root keep working. Set `PUID` and `PGID` to match the owner of your folders if you want them to stay that way. If you start the container with `--user`, it runs as that user and changes nothing.
 - The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `PLEXYTRACK_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
-- Pin a version tag such as `ghcr.io/rfsbraz/simklarr:0.5.7` instead of `latest` if you want upgrades to be deliberate.
 
 ### Collections and watchlists
 
