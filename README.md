@@ -6,6 +6,8 @@ Trakt support has been removed. I don't agree with the direction Trakt has taken
   <img src="static/logo2.png" alt="PlexyTrack Logo" width="200" />
 </p>
 
+> **Maintained fork.** This is the maintained fork of [jorgepb96/plexytrack](https://github.com/jorgepb96/plexytrack), created by [Drakonis96](https://github.com/Drakonis96). The original project is archived and the original MIT licence and copyright are kept. Please open issues and pull requests at [rfsbraz/plexytrack](https://github.com/rfsbraz/plexytrack/issues).
+
 This project synchronizes your Plex library with Simkl. Besides watched history it can optionally sync library membership, ratings, watchlists, playback progress ("continue watching") and discovery collections. A small Flask web interface lets you choose which features to enable and configure the sync interval. Items that are manually marked as watched in Plex are detected as well.
 The recommended sync interval is **at least 60 minutes**. Shorter intervals generally do not provide any benefit, and you can even synchronize once every 24 hours to reduce the load on your server and the API.
 
@@ -64,8 +66,10 @@ These are only needed for the initial web authentication; the sync itself uses t
 
 ### Sync Services
 
-- `SIMKL_CLIENT_ID` – client ID for your Simkl application.
-- `SIMKL_CLIENT_SECRET` – client secret for your Simkl application.
+- `SIMKL_CLIENT_ID` – client ID for your Simkl AUTH V1 application. Kept so existing V1 connections keep working.
+- `SIMKL_CLIENT_SECRET` – client secret for your Simkl AUTH V1 application.
+- `SIMKL_V2_CLIENT_ID` – client ID of a Simkl AUTH V2 app. When set, new Simkl connections use AUTH V2. See [Getting Simkl API credentials](#getting-simkl-api-credentials).
+- `SIMKL_V2_CLIENT_SECRET` – client secret of that V2 app (a Server app). Required together with `SIMKL_V2_CLIENT_ID`.
 - `SIMKL_REDIRECT_URI` – optional custom OAuth redirect URI for Simkl. When
   unset, the address of the current UI is used automatically.
 - `TZ` – timezone for log timestamps, defaults to `Europe/Madrid`.
@@ -181,10 +185,29 @@ that still needs attention.
 
 ## Getting Simkl API credentials
 
-1. Sign in to your Simkl account and visit <https://simkl.com/apps>.
-2. Click **Create new app**, provide any name and set the redirect URL to match `http://localhost:5030/oauth/simkl` or your `SIMKL_REDIRECT_URI`.
-3. After saving the app you will see a **Client ID** and **Client Secret**. Keep them handy.
-4. Open PlexyTrack and from the **Config.** tab choose **Configure** under Simkl to authorize the app.
+Simkl is retiring AUTH V1, expected around April 2027 (the exact date is not fixed yet). PlexyTrack uses AUTH V2 for every new Simkl connection as soon as a V2 app is configured.
+
+1. Sign in to your Simkl account and open <https://simkl.com/settings/developer/>.
+2. Create a new app and choose the type **Server apps & services**. Set the redirect URI to `http://localhost:5030/oauth/simkl` or your `SIMKL_REDIRECT_URI`. The path must stay `/oauth/simkl` and the value must match exactly.
+3. Copy the **Client ID** and the **Client Secret**. Simkl shows the secret once. Never commit it.
+4. Set `SIMKL_V2_CLIENT_ID` and `SIMKL_V2_CLIENT_SECRET` and restart PlexyTrack.
+5. Open PlexyTrack, go to the **Config.** tab and choose **Configure** under Simkl. Approve the app on Simkl and you are sent back to PlexyTrack.
+
+PlexyTrack asks for the `media:read media:write` scopes and signs in with PKCE (S256) and a `state` check. Access tokens last 7 days and PlexyTrack refreshes them when less than a day is left. The refresh token lasts 180 days and renews on every use. If the secret is missing, the Config page and the log say so and name `SIMKL_V2_CLIENT_SECRET`.
+
+A Simkl authorization supports one live access token. Do not point two PlexyTrack instances at the same Simkl connection. Connect each instance on its own.
+
+### Moving from AUTH V1 to V2
+
+Nothing breaks if you do nothing. A saved V1 token and `SIMKL_CLIENT_ID` / `SIMKL_CLIENT_SECRET` keep working until Simkl switches V1 off.
+
+A V1 app cannot be upgraded and V1 tokens cannot be exchanged for V2 tokens, so the move needs a new app and one reconnect:
+
+1. Create the V2 app as described above and set `SIMKL_V2_CLIENT_ID` and `SIMKL_V2_CLIENT_SECRET`. Keep the V1 variables for now. The saved V1 token keeps syncing.
+2. When you are ready, click **Clear Config** under Simkl on the **Config.** tab, then **Configure** and approve the app.
+3. You can then remove `SIMKL_CLIENT_ID` and `SIMKL_CLIENT_SECRET`.
+
+Docker Compose only passes the variables listed in the compose file, so use the updated file or add the two V2 variables to its `environment` section.
 
 
 ## Running on Unraid
@@ -207,8 +230,10 @@ The template exposes the following fields. Fill them in directly from the Unraid
 | **State Directory** | `/state` → `/mnt/user/appdata/plexytrack/state` | Stores sync state files. Keep the default path or choose your own appdata location. | Yes |
 | **Plex Server URL** | `PLEX_BASEURL` | The URL of your Plex server, e.g. `http://192.168.1.100:32400`. Use your server's LAN IP. | Yes |
 | **Plex Token** | `PLEX_TOKEN` | Your Plex authentication token. See [Getting a Plex token](#getting-a-plex-token). | Yes |
-| **Simkl Client ID** | `SIMKL_CLIENT_ID` | From your Simkl application at <https://simkl.com/apps>. See [Getting Simkl API credentials](#getting-simkl-api-credentials). | Yes |
-| **Simkl Client Secret** | `SIMKL_CLIENT_SECRET` | Same Simkl application page. | Yes |
+| **Simkl Client ID** | `SIMKL_CLIENT_ID` | AUTH V1 only, for existing connections. From your Simkl application at <https://simkl.com/apps>. See [Getting Simkl API credentials](#getting-simkl-api-credentials). | Only for existing V1 connections |
+| **Simkl Client Secret** | `SIMKL_CLIENT_SECRET` | Same Simkl application page. | Only for existing V1 connections |
+| **Simkl V2 Client ID** | `SIMKL_V2_CLIENT_ID` | From a Simkl AUTH V2 app (type Server apps & services). See [Getting Simkl API credentials](#getting-simkl-api-credentials). | Yes |
+| **Simkl V2 Client Secret** | `SIMKL_V2_CLIENT_SECRET` | Same V2 app. Simkl shows it once. | Yes |
 | **Timezone** | `TZ` | Your timezone, e.g. `America/New_York` or `Europe/London`. Defaults to `Europe/Madrid`. | No |
 
 > **Tip:** The **Simkl Redirect URI** field is hidden under **Advanced View** in the template. Leave them empty unless you need to override the auto-detected value (for example when accessing PlexyTrack through a reverse proxy).
@@ -237,8 +262,14 @@ PLEX_TOKEN=your_plex_token
 #PLEX_2FA_CODE=123456  # Only if 2FA is enabled and better to provide it through the webUI
 #PLEX_SERVER_NAME=MyServer  # Only if you have multiple servers, but still, better to provide it through the webUI
 
-SIMKL_CLIENT_ID=YOUR_SIMKL_CLIENT_ID
-SIMKL_CLIENT_SECRET=YOUR_SIMKL_CLIENT_SECRET
+
+# Simkl AUTH V2 app (used for new connections)
+SIMKL_V2_CLIENT_ID=YOUR_SIMKL_V2_CLIENT_ID
+SIMKL_V2_CLIENT_SECRET=YOUR_SIMKL_V2_CLIENT_SECRET
+
+# Simkl AUTH V1 app (only for connections that already use it)
+#SIMKL_CLIENT_ID=YOUR_SIMKL_CLIENT_ID
+#SIMKL_CLIENT_SECRET=YOUR_SIMKL_CLIENT_SECRET
 
 # Optional custom redirect URI
 # SIMKL_REDIRECT_URI=http://localhost:5030/oauth/simkl
@@ -253,7 +284,7 @@ Make sure `config/` and `state/` folders exist next to the compose file so the
 container can persist its configuration and sync state.
 
 3. Start the application using Docker Compose. The default `docker-compose.yml`
-   pulls the image from Docker Hub:
+   pulls `ghcr.io/rfsbraz/simklarr`:
 
 ```
 docker-compose up -d

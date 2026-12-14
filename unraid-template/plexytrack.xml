@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>PlexyTrack</Name>
-  <Repository>drakonis96/plexytrack</Repository>
-  <Registry>https://hub.docker.com/r/drakonis96/plexytrack</Registry>
-  <Maintainer>Drakonis96</Maintainer>
+  <Repository>ghcr.io/rfsbraz/simklarr</Repository>
+  <Registry>https://github.com/rfsbraz/plexytrack/pkgs/container/simklarr</Registry>
+  <Maintainer>rfsbraz</Maintainer>
   <Branch>
     <Tag>latest</Tag>
     <TagDescription>Latest stable release</TagDescription>
@@ -93,6 +93,26 @@
     Target="SIMKL_CLIENT_SECRET"
     Default=""
     Description="Client Secret from your Simkl API application. Required if syncing with Simkl."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="true"/>
+
+  <Config
+    Name="Simkl V2 Client ID"
+    Target="SIMKL_V2_CLIENT_ID"
+    Default=""
+    Description="Client ID of a Simkl AUTH V2 app (type Server apps and services). New Simkl connections use AUTH V2 when this is set."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"/>
+
+  <Config
+    Name="Simkl V2 Client Secret"
+    Target="SIMKL_V2_CLIENT_SECRET"
+    Default=""
+    Description="Client Secret of the Simkl AUTH V2 app. Simkl shows it once."
     Type="Variable"
     Display="always"
     Required="false"
