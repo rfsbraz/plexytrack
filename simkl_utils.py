@@ -485,11 +485,22 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         if guid:
             simkl_index[guid] = {"type": "show", "ids": sh.get("ids", {})}
 
-    # A title is on both sides when any of its ids match, whichever id each
-    # side happens to prefer.
+    # Simkl already tracks a title in any list (watching, completed, hold,
+    # dropped, plan-to-watch, anime included). Adding it to plan-to-watch again
+    # would move it, so only titles Simkl does not track at all are pushed.
     simkl_tokens: set = set()
-    for entry in simkl_index.values():
-        simkl_tokens |= _id_tokens(entry["ids"] or {})
+    for bucket, object_keys in (
+        ("movies", ("movie",)),
+        ("shows", ("show",)),
+        ("anime", ("show", "anime")),
+    ):
+        for entry in simkl_data.get(bucket, []) or []:
+            media = {}
+            for object_key in object_keys:
+                media = entry.get(object_key, {}) or {}
+                if media:
+                    break
+            simkl_tokens |= _id_tokens(media.get("ids", {}) or {})
 
     added_to_simkl = 0
     added_to_plex = 0
@@ -499,7 +510,7 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         movies: List[dict] = []
         shows: List[dict] = []
         for guid, item in plex_index.items():
-            if guid in simkl_index or (_plex_id_tokens(item) | {guid}) & simkl_tokens:
+            if (_plex_id_tokens(item) | {guid}) & simkl_tokens:
                 continue
             obj: Dict[str, Union[str, int, dict]] = {"title": getattr(item, "title", None)}
             year = normalize_year(getattr(item, "year", None))
