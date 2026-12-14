@@ -50,6 +50,7 @@ class FakeResponse:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(app, "AUTH_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setattr(app, "REDIRECT_URIS", {})
     monkeypatch.setattr(app, "SYNC_PROVIDER", "none")
