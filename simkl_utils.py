@@ -1089,9 +1089,10 @@ def get_simkl_history(
 ]:
     """Return Simkl movie and episode history keyed on best GUID.
 
-    Fetches from both ``/sync/history`` (explicit watch events) and
-    ``/sync/all-items`` (completed items that may lack individual history
-    entries).
+    Reads ``/sync/all-items`` (movies, shows and anime): completed movies and
+    per-episode watch dates. Simkl made ``/sync/history`` POST-only, so it can
+    no longer be read. ``date_from`` is kept for callers but unused, because
+    all-items is always read in full.
 
     Returns:
         Tuple containing:
@@ -1101,40 +1102,6 @@ def get_simkl_history(
     movies: Dict[str, Tuple[str, Optional[int], Optional[str]]] = {}
     episodes: Dict[str, Tuple[str, str, Optional[str]]] = {}
 
-    # --- /sync/history (movies) ---
-    params: dict = {"type": "movies"}
-    if date_from:
-        params["date_from"] = date_from
-    logger.info("Fetching Simkl watch history…")
-    resp = simkl_request("GET", "/sync/history", headers, params=params)
-    data = resp.json()
-    if isinstance(data, list):
-        for item in data:
-            m = item.get("movie", {})
-            guid = simkl_movie_key(m)
-            if not guid:
-                continue
-            if guid not in movies:
-                movies[guid] = (m.get("title"), normalize_year(m.get("year")), item.get("watched_at"))
-
-    # --- /sync/history (episodes) ---
-    params = {"type": "episodes"}
-    if date_from:
-        params["date_from"] = date_from
-    logger.info("Fetching Simkl episode history…")
-    resp = simkl_request("GET", "/sync/history", headers, params=params)
-    data = resp.json()
-    if isinstance(data, list):
-        for item in data:
-            e = item.get("episode", {})
-            show = item.get("show", {})
-            guid = simkl_episode_key(show, e)
-            if not guid:
-                continue
-            if guid not in episodes:
-                episodes[guid] = (show.get("title"), f"S{e.get('season', 0):02d}E{e.get('number', 0):02d}", item.get("watched_at"))
-
-    # --- /sync/all-items (completed movies & shows with episodes) ---
     logger.info("Fetching Simkl all-items (full)…")
     resp = simkl_request(
         "GET",
@@ -1149,12 +1116,19 @@ def get_simkl_history(
         # "plantowatch", "hold", and "dropped" which must be excluded to
         # avoid incorrectly marking unwatched items as watched in Plex.
         _WATCHED_STATUSES = {"completed", "watching"}
-        all_movies = data.get("movies", [])
+        # Anime sits in its own bucket; anime movies carry anime_type "movie".
+        anime = data.get("anime") or []
+        anime_movies = [
+            a for a in anime
+            if (a.get("show") or a.get("movie") or {}).get("anime_type") == "movie"
+        ]
+        anime_shows = [a for a in anime if a not in anime_movies]
+        all_movies = (data.get("movies") or []) + anime_movies
         for movie_item in all_movies:
             item_status = movie_item.get("status") or movie_item.get("list") or ""
             if item_status not in _WATCHED_STATUSES:
                 continue
-            m = movie_item.get("movie", {})
+            m = movie_item.get("movie") or movie_item.get("show") or {}
             guid = simkl_movie_key(m)
             if not guid:
                 continue
@@ -1167,7 +1141,7 @@ def get_simkl_history(
                 )
 
         # Only include episodes from shows that are completed or watching
-        all_shows = data.get("shows", [])
+        all_shows = (data.get("shows") or []) + anime_shows
         for show_item in all_shows:
             item_status = show_item.get("status") or show_item.get("list") or ""
             if item_status not in _WATCHED_STATUSES:
