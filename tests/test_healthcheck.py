@@ -1,0 +1,71 @@
+"""The container healthcheck probes /login, which answers without a session."""
+
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import app as app_module
+import healthcheck
+
+
+def _serve(status):
+    seen = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["path"] = self.path
+            seen["host"] = self.headers.get("Host")
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, seen
+
+
+def test_login_page_answers_without_a_session():
+    response = app_module.app.test_client().get("/login")
+    assert response.status_code == 200
+
+
+def test_healthy_when_login_returns_200():
+    server, seen = _serve(200)
+    try:
+        assert healthcheck.check(server.server_port) == 0
+    finally:
+        server.shutdown()
+    assert seen["path"] == "/login"
+
+
+def test_unhealthy_on_server_error():
+    server, _ = _serve(500)
+    try:
+        assert healthcheck.check(server.server_port) == 1
+    finally:
+        server.shutdown()
+
+
+def test_unhealthy_when_nothing_listens():
+    server, _ = _serve(200)
+    port = server.server_port
+    server.shutdown()
+    server.server_close()
+    assert healthcheck.check(port) == 1
+
+
+def test_sends_first_allowed_host(monkeypatch):
+    monkeypatch.setenv("PLEXYTRACK_ALLOWED_HOSTS", "plexytrack.example.com, other.example.com")
+    server, seen = _serve(200)
+    try:
+        assert healthcheck.check(server.server_port) == 0
+    finally:
+        server.shutdown()
+    assert seen["host"] == "plexytrack.example.com"
