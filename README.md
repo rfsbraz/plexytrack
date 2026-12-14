@@ -284,7 +284,7 @@ Make sure `config/` and `state/` folders exist next to the compose file so the
 container can persist its configuration and sync state.
 
 3. Start the application using Docker Compose. The default `docker-compose.yml`
-   pulls `ghcr.io/rfsbraz/plexytrack`:
+   pulls `ghcr.io/rfsbraz/simklarr`:
 
 ```
 docker-compose up -d
