@@ -1,5 +1,6 @@
 """The project is named Simklarr. Pages, headers and metadata say so."""
 
+import subprocess
 import os
 import sys
 import tempfile
@@ -77,3 +78,21 @@ def test_unraid_template_renamed():
     # Existing installs keep their appdata folders.
     paths = [c.get("Default") for c in tree.findall("Config") if c.get("Type") == "Path"]
     assert all("appdata/plexytrack/" in p for p in paths)
+
+
+def test_no_url_points_at_the_old_repo():
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split()
+    skip = {"CHANGELOG.md", "tests/test_rebrand.py"}
+    hits = []
+    for name in tracked:
+        if name in skip:
+            continue
+        try:
+            text = (ROOT / name).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        if "rfsbraz/plexytrack" in text:
+            hits.append(name)
+    assert hits == []

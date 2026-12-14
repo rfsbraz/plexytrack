@@ -8,7 +8,7 @@ Simklarr, forked from jorgepb96/plexytrack by Drakonis96.
   <img src="static/logo2.png" alt="Simklarr Logo" width="200" />
 </p>
 
-> **Maintained fork.** This is the maintained fork of [jorgepb96/plexytrack](https://github.com/jorgepb96/plexytrack), created by [Drakonis96](https://github.com/Drakonis96). The original project is archived and the original MIT licence and copyright are kept. Please open issues and pull requests at [rfsbraz/plexytrack](https://github.com/rfsbraz/plexytrack/issues).
+> **Maintained fork.** This is the maintained fork of [jorgepb96/plexytrack](https://github.com/jorgepb96/plexytrack), created by [Drakonis96](https://github.com/Drakonis96). The original project is archived and the original MIT licence and copyright are kept. Please open issues and pull requests at [rfsbraz/simklarr](https://github.com/rfsbraz/simklarr/issues).
 
 This project synchronizes your Plex library with Simkl. Besides watched history it can optionally sync library membership, ratings, watchlists, playback progress ("continue watching") and discovery collections. A small Flask web interface lets you choose which features to enable and configure the sync interval. Items that are manually marked as watched in Plex are detected as well.
 The recommended sync interval is **at least 60 minutes**. Shorter intervals generally do not provide any benefit, and you can even synchronize once every 24 hours to reduce the load on your server and the API.
