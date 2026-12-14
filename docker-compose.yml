@@ -1,6 +1,6 @@
 services:
   app:
-    image: drakonis96/plexytrack
+    image: ghcr.io/rfsbraz/simklarr
     ports:
       - "5030:5030"
     env_file:
@@ -15,6 +15,8 @@ services:
       TRAKT_CLIENT_SECRET: ${TRAKT_CLIENT_SECRET}
       SIMKL_CLIENT_ID: ${SIMKL_CLIENT_ID}
       SIMKL_CLIENT_SECRET: ${SIMKL_CLIENT_SECRET}
+      SIMKL_V2_CLIENT_ID: ${SIMKL_V2_CLIENT_ID:-}
+      SIMKL_V2_CLIENT_SECRET: ${SIMKL_V2_CLIENT_SECRET:-}
       TRAKT_REDIRECT_URI: ${TRAKT_REDIRECT_URI:-http://localhost:5030/oauth/trakt}
       SIMKL_REDIRECT_URI: ${SIMKL_REDIRECT_URI:-http://localhost:5030/oauth/simkl}
     volumes:

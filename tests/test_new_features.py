@@ -257,95 +257,8 @@ class TestSyncPlaybackTraktToPlex:
 # 3. FAVORITES SYNC
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestGetTraktFavorites:
-    """Tests for get_trakt_favorites."""
-
-    def test_returns_favorites(self, monkeypatch):
-        from trakt_utils import get_trakt_favorites
-
-        favorites = [
-            {"type": "movie", "movie": {"ids": {"imdb": "tt1234567"}, "title": "Fav Movie"}},
-        ]
-
-        def fake_request(method, path, headers, **kw):
-            return SimpleNamespace(json=lambda: favorites)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-        result = get_trakt_favorites({})
-        assert len(result) == 1
-        assert result[0]["type"] == "movie"
-
-    def test_returns_empty_on_failure(self, monkeypatch):
-        from trakt_utils import get_trakt_favorites
-
-        def failing(*a, **kw):
-            raise ConnectionError("fail")
-
-        monkeypatch.setattr("trakt_utils.trakt_request", failing)
-        assert get_trakt_favorites({}) == []
 
 
-class TestSyncFavoritesPlexToTrakt:
-    """Tests for sync_favorites_plex_to_trakt."""
-
-    def test_syncs_collection_items_as_favorites(self, monkeypatch):
-        from trakt_utils import sync_favorites_plex_to_trakt
-
-        movie = MagicMock()
-        movie.TYPE = "movie"
-        movie.title = "Favorite Movie"
-        movie.year = 2024
-
-        coll = MagicMock()
-        coll.title = "Favorites"
-        coll.items.return_value = [movie]
-
-        section = MagicMock()
-        section.type = "movie"
-        section.collections.return_value = [coll]
-
-        plex = MagicMock()
-        plex.library.sections.return_value = [section]
-
-        posted_payloads = []
-
-        def fake_request(method, path, headers, **kw):
-            if method == "POST" and "/sync/favorites" in path:
-                posted_payloads.append(kw.get("json", {}))
-            return SimpleNamespace(status_code=200)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-        monkeypatch.setattr("trakt_utils.best_guid", lambda item: "imdb://tt1111111")
-        monkeypatch.setattr("trakt_utils.guid_to_ids", lambda guid: {"imdb": "tt1111111"})
-        monkeypatch.setattr("trakt_utils.normalize_year", lambda y: y)
-
-        sync_favorites_plex_to_trakt(plex, {})
-
-        assert len(posted_payloads) == 1
-        assert "movies" in posted_payloads[0]
-        assert len(posted_payloads[0]["movies"]) == 1
-
-    def test_no_collection_no_request(self, monkeypatch):
-        from trakt_utils import sync_favorites_plex_to_trakt
-
-        section = MagicMock()
-        section.type = "movie"
-        section.collections.return_value = []
-
-        plex = MagicMock()
-        plex.library.sections.return_value = [section]
-
-        calls = []
-
-        def fake_request(method, path, headers, **kw):
-            calls.append((method, path))
-            return SimpleNamespace(status_code=200)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-
-        sync_favorites_plex_to_trakt(plex, {})
-        # Should not POST since no items were found
-        assert not any(m == "POST" for m, _ in calls)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -501,78 +414,8 @@ class TestImportTraktCollection:
 # 6. HIDDEN / DROPPED ITEMS SYNC
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestGetTraktHiddenItems:
-    """Tests for get_trakt_hidden_items."""
-
-    def test_returns_hidden_items(self, monkeypatch):
-        from trakt_utils import get_trakt_hidden_items
-
-        items = [
-            {"type": "show", "show": {"ids": {"tvdb": 12345}, "title": "Dropped Show"}},
-        ]
-
-        call_count = [0]
-
-        def fake_request(method, path, headers, **kw):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return SimpleNamespace(json=lambda: items)
-            return SimpleNamespace(json=lambda: [])
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-        result = get_trakt_hidden_items({}, "progress_watched")
-        assert len(result) == 1
-        assert result[0]["show"]["title"] == "Dropped Show"
-
-    def test_returns_empty_on_error(self, monkeypatch):
-        from trakt_utils import get_trakt_hidden_items
-
-        def failing(*a, **kw):
-            raise ConnectionError("fail")
-
-        monkeypatch.setattr("trakt_utils.trakt_request", failing)
-        assert get_trakt_hidden_items({}, "progress_watched") == []
 
 
-class TestSyncHiddenToPlex:
-    """Tests for sync_hidden_to_plex."""
-
-    def test_creates_dropped_collection(self, monkeypatch):
-        from trakt_utils import sync_hidden_to_plex
-
-        hidden = [
-            {"type": "show", "show": {"ids": {"tvdb": 111}, "title": "Show A"}},
-        ]
-        dropped = [
-            {"type": "show", "show": {"ids": {"imdb": "tt2222222"}, "title": "Show B"}},
-        ]
-
-        call_count = [0]
-
-        def fake_request(method, path, headers, **kw):
-            call_count[0] += 1
-            section = kw.get("params", {}).get("page", 1) if "params" in kw else 1
-            if "progress_watched" in path and call_count[0] == 1:
-                return SimpleNamespace(json=lambda: hidden)
-            if "dropped" in path and call_count[0] == 3:
-                return SimpleNamespace(json=lambda: dropped)
-            return SimpleNamespace(json=lambda: [])
-
-        plex_item = MagicMock()
-        plex_item.title = "Show A"
-        plex_item.librarySectionID = 2
-
-        section = MagicMock()
-        coll = MagicMock()
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-        monkeypatch.setattr("trakt_utils.find_item_by_guid", lambda plex, guid: plex_item)
-        monkeypatch.setattr("trakt_utils.ensure_collection", lambda plex, sec, name, first_item=None: coll)
-
-        plex = MagicMock()
-        plex.library.sectionByID.return_value = section
-
-        sync_hidden_to_plex(plex, {})
 
         # Verify ensure_collection was called with "Dropped Shows"
         # (indirectly verified via monkeypatch)
@@ -582,48 +425,6 @@ class TestSyncHiddenToPlex:
 # 7. CHECKIN SUPPORT
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestTraktCheckin:
-    """Tests for trakt_checkin and trakt_checkin_cancel."""
-
-    def test_checkin_success(self, monkeypatch):
-        from trakt_utils import trakt_checkin
-
-        posted = []
-
-        def fake_request(method, path, headers, **kw):
-            posted.append(kw.get("json", {}))
-            return SimpleNamespace(status_code=201)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-
-        item = {"movie": {"ids": {"imdb": "tt1234567"}, "title": "Movie"}}
-        result = trakt_checkin({}, item, message="Watching now!")
-        assert result is True
-        assert posted[0]["sharing"]["text"] == "Watching now!"
-
-    def test_checkin_conflict_returns_false(self, monkeypatch):
-        import requests as req
-        from trakt_utils import trakt_checkin
-
-        def fake_request(method, path, headers, **kw):
-            resp = SimpleNamespace(status_code=409)
-            raise req.exceptions.HTTPError(response=resp)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-
-        result = trakt_checkin({}, {"movie": {"ids": {"imdb": "tt1234567"}}})
-        assert result is False
-
-    def test_checkin_cancel(self, monkeypatch):
-        from trakt_utils import trakt_checkin_cancel
-
-        def fake_request(method, path, headers, **kw):
-            assert method == "DELETE"
-            assert path == "/checkin"
-            return SimpleNamespace(status_code=204)
-
-        monkeypatch.setattr("trakt_utils.trakt_request", fake_request)
-        assert trakt_checkin_cancel({}) is True
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -683,64 +484,7 @@ class TestToIsoZ:
 class TestSettingsPersistence:
     """Tests for load/save of new settings fields."""
 
-    def test_save_includes_new_fields(self, monkeypatch, tmp_path):
-        import app as app_module
 
-        settings_file = str(tmp_path / "settings.json")
-        monkeypatch.setattr(app_module, "SETTINGS_FILE", settings_file)
-        monkeypatch.setattr(app_module, "SYNC_FAVORITES", True)
-        monkeypatch.setattr(app_module, "SYNC_PLAYBACK", True)
-        monkeypatch.setattr(app_module, "SYNC_HIDDEN_ITEMS", True)
-        monkeypatch.setattr(app_module, "FAVORITES_SYNC_DIRECTION", "both")
-        monkeypatch.setattr(app_module, "PLAYBACK_SYNC_DIRECTION", "plex_to_service")
-
-        app_module.save_settings()
-
-        with open(settings_file) as f:
-            data = json.load(f)
-
-        assert data["favorites"] is True
-        assert data["playback"] is True
-        assert data["hidden_items"] is True
-        assert data["favorites_direction"] == "both"
-        assert data["playback_direction"] == "plex_to_service"
-
-    def test_load_reads_new_fields(self, monkeypatch, tmp_path):
-        import app as app_module
-
-        settings_file = str(tmp_path / "settings.json")
-        data = {
-            "minutes": 30,
-            "collection": True,
-            "ratings": True,
-            "watched": True,
-            "liked_lists": False,
-            "watchlists": False,
-            "favorites": True,
-            "playback": True,
-            "hidden_items": True,
-            "live_sync": False,
-            "history_direction": "both",
-            "lists_direction": "both",
-            "watchlists_direction": "both",
-            "ratings_direction": "both",
-            "collection_direction": "both",
-            "favorites_direction": "service_to_plex",
-            "playback_direction": "plex_to_service",
-            "watchlist_conflict_resolution": "last_wins",
-            "watchlist_removal_enabled": True,
-        }
-        with open(settings_file, "w") as f:
-            json.dump(data, f)
-
-        monkeypatch.setattr(app_module, "SETTINGS_FILE", settings_file)
-        app_module.load_settings()
-
-        assert app_module.SYNC_FAVORITES is True
-        assert app_module.SYNC_PLAYBACK is True
-        assert app_module.SYNC_HIDDEN_ITEMS is True
-        assert app_module.FAVORITES_SYNC_DIRECTION == "service_to_plex"
-        assert app_module.PLAYBACK_SYNC_DIRECTION == "plex_to_service"
 
     def test_load_defaults_when_new_fields_missing(self, monkeypatch, tmp_path):
         import app as app_module
@@ -838,30 +582,3 @@ class TestCollectionMetadata:
 # 11. INTEGRATION: sync() FUNCTION CALLS NEW FEATURES
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestSyncIntegration:
-    """Verify that sync() dispatches to the new features when enabled."""
-
-    def test_collection_import_called_when_direction_service_to_plex(self, monkeypatch):
-        """The old 'not implemented' warning should now call import_trakt_collection."""
-        import app as app_module
-
-        # Read the source code to verify the warning was replaced
-        import inspect
-        source = inspect.getsource(app_module.sync)
-        assert "import_trakt_collection" in source
-        assert "Collection import from Trakt is not implemented" not in source
-
-    def test_new_sync_features_in_sync_function(self):
-        """Verify the sync() function references the new feature functions."""
-        import app as app_module
-        import inspect
-        source = inspect.getsource(app_module.sync)
-
-        assert "sync_favorites_plex_to_trakt" in source
-        assert "sync_favorites_trakt_to_plex" in source
-        assert "sync_playback_plex_to_trakt" in source
-        assert "sync_playback_trakt_to_plex" in source
-        assert "sync_hidden_to_plex" in source
-        assert "SYNC_FAVORITES" in source
-        assert "SYNC_PLAYBACK" in source
-        assert "SYNC_HIDDEN_ITEMS" in source

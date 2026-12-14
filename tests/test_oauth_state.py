@@ -159,3 +159,25 @@ def test_state_for_one_service_does_not_pass_for_another(client, exchanged):
     resp = client.get("/oauth/trakt", query_string={"code": "abc123", "state": state})
     assert resp.status_code == 400
     assert exchanged == []
+
+
+@pytest.mark.parametrize("service", ["simkl", "trakt"])
+def test_legacy_callback_with_valid_state_works_when_logged_out(client, exchanged, service):
+    state = _start_authorize(client, service)
+    _log_out_of_app(client)
+    resp = client.get(f"/{service}", query_string={"code": "abc123", "state": state})
+    if resp.status_code == 302 and urlsplit(resp.headers["Location"]).path == f"/oauth/{service}":
+        resp = client.get(resp.headers["Location"])
+    assert resp.status_code == 302
+    assert urlsplit(resp.headers["Location"]).path == "/config"
+    assert exchanged == [(service, "abc123")]
+
+
+def test_legacy_simkl_callback_without_state_is_rejected(client, exchanged):
+    _start_authorize(client)
+    _log_out_of_app(client)
+    resp = client.get("/simkl?code=abc123")
+    if resp.status_code == 302 and urlsplit(resp.headers["Location"]).path == "/oauth/simkl":
+        resp = client.get(resp.headers["Location"])
+    assert resp.status_code == 400
+    assert exchanged == []

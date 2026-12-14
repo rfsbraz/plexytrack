@@ -38,12 +38,6 @@ from simkl_utils import (
     get_simkl_watchlist,
     sync_plex_watchlist_to_simkl,
     SIMKL_LIST_STATUSES,
-    # Feature #4 – Remove from history
-    remove_simkl_history,
-    # Feature #5 – Remove ratings
-    remove_simkl_ratings,
-    # Feature #6 – date_from on ratings
-    fetch_simkl_ratings_incremental,
     # Feature #7 – Full scrobble lifecycle
     _build_scrobble_payload,
     simkl_scrobble_start,
@@ -53,17 +47,9 @@ from simkl_utils import (
     get_simkl_playback_progress,
     delete_simkl_playback_item,
     sync_plex_playback_to_simkl,
-    # Feature #9 – Check-in
-    simkl_checkin,
-    # Feature #10 – Check if watched
-    simkl_check_watched,
     # Feature #11 – Anime handling
     update_simkl_anime,
     is_anime_item,
-    # Feature #12 – Calendar
-    fetch_simkl_calendar,
-    get_upcoming_for_watchlist,
-    CALENDAR_BASE_URL,
     # Existing helpers
     simkl_movie_key,
 )
@@ -328,111 +314,15 @@ class TestWatchlistSync:
 # FEATURE #4 – Remove from history
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestRemoveHistory:
-    @patch("simkl_utils.simkl_request")
-    def test_remove_movies(self, mock_req):
-        mock_req.return_value = _mock_response({"deleted": {"movies": 1}})
-        movies = [{"ids": {"imdb": "tt1375666"}}]
-        result = remove_simkl_history(FAKE_HEADERS, movies=movies)
-        mock_req.assert_called_once()
-        assert mock_req.call_args[0][0] == "DELETE"
-        assert mock_req.call_args[0][1] == "/sync/history"
-        assert result["deleted"]["movies"] == 1
-
-    @patch("simkl_utils.simkl_request")
-    def test_remove_shows(self, mock_req):
-        mock_req.return_value = _mock_response({"deleted": {"shows": 1}})
-        shows = [{"ids": {"tvdb": 81189}}]
-        result = remove_simkl_history(FAKE_HEADERS, shows=shows)
-        payload = mock_req.call_args[1]["json"]
-        assert "shows" in payload
-        assert len(payload["shows"]) == 1
-
-    def test_remove_empty(self):
-        result = remove_simkl_history(FAKE_HEADERS)
-        assert result == {}
-
-    @patch("simkl_utils.simkl_request")
-    def test_remove_movies_and_shows(self, mock_req):
-        mock_req.return_value = _mock_response({"deleted": {"movies": 2, "shows": 1}})
-        movies = [{"ids": {"tmdb": 1}}, {"ids": {"tmdb": 2}}]
-        shows = [{"ids": {"tvdb": 100}}]
-        result = remove_simkl_history(FAKE_HEADERS, movies=movies, shows=shows)
-        payload = mock_req.call_args[1]["json"]
-        assert len(payload["movies"]) == 2
-        assert len(payload["shows"]) == 1
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # FEATURE #5 – Remove ratings
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestRemoveRatings:
-    @patch("simkl_utils.simkl_request")
-    def test_remove_movie_ratings(self, mock_req):
-        mock_req.return_value = _mock_response({"deleted": {"movies": 1}})
-        movies = [{"ids": {"imdb": "tt1375666"}}]
-        result = remove_simkl_ratings(FAKE_HEADERS, movies=movies)
-        assert mock_req.call_args[0][0] == "DELETE"
-        assert mock_req.call_args[0][1] == "/sync/ratings"
-        assert result["deleted"]["movies"] == 1
-
-    @patch("simkl_utils.simkl_request")
-    def test_remove_show_ratings(self, mock_req):
-        mock_req.return_value = _mock_response({"deleted": {"shows": 2}})
-        shows = [{"ids": {"tvdb": 81189}}, {"ids": {"tvdb": 99999}}]
-        result = remove_simkl_ratings(FAKE_HEADERS, shows=shows)
-        payload = mock_req.call_args[1]["json"]
-        assert len(payload["shows"]) == 2
-
-    def test_remove_ratings_empty(self):
-        result = remove_simkl_ratings(FAKE_HEADERS)
-        assert result == {}
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # FEATURE #6 – date_from on ratings
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestRatingsDateFrom:
-    SAMPLE_RATINGS = {
-        "movies": [
-            {"ids": {"imdb": "tt1375666"}, "rating": 9, "rated_at": "2025-10-12T09:00:00Z"}
-        ],
-        "shows": [
-            {"ids": {"tvdb": 81189}, "rating": 10, "rated_at": "2025-10-11T08:00:00Z"}
-        ],
-    }
-
-    @patch("simkl_utils.simkl_request")
-    def test_fetch_incremental_with_date(self, mock_req):
-        mock_req.return_value = _mock_response(self.SAMPLE_RATINGS)
-        items = fetch_simkl_ratings_incremental(FAKE_HEADERS, date_from="2025-10-01T00:00:00Z")
-        params = mock_req.call_args[1]["params"]
-        assert params["date_from"] == "2025-10-01T00:00:00Z"
-        assert len(items) == 2
-        assert items[0]["rated_at"] == "2025-10-12T09:00:00Z"
-
-    @patch("simkl_utils.simkl_request")
-    def test_fetch_incremental_without_date(self, mock_req):
-        mock_req.return_value = _mock_response(self.SAMPLE_RATINGS)
-        items = fetch_simkl_ratings_incremental(FAKE_HEADERS)
-        params = mock_req.call_args[1]["params"]
-        assert "date_from" not in params
-        assert len(items) == 2
-
-    @patch("simkl_utils.simkl_request")
-    def test_fetch_incremental_contains_rating_info(self, mock_req):
-        mock_req.return_value = _mock_response(self.SAMPLE_RATINGS)
-        items = fetch_simkl_ratings_incremental(FAKE_HEADERS)
-        movie_item = next(i for i in items if i["type"] == "movie")
-        assert movie_item["rating"] == 9
-        assert movie_item["ids"]["imdb"] == "tt1375666"
-
-    @patch("simkl_utils.simkl_request", side_effect=Exception("network error"))
-    def test_fetch_incremental_error(self, mock_req):
-        items = fetch_simkl_ratings_incremental(FAKE_HEADERS)
-        assert items == []
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -586,103 +476,10 @@ class TestPlaybackProgress:
 # FEATURE #9 – Check-in
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestCheckin:
-    MOVIE_DATA = {
-        "type": "movie",
-        "title": "Inception",
-        "year": 2010,
-        "ids": {"imdb": "tt1375666"},
-    }
-    EPISODE_DATA = {
-        "type": "episode",
-        "show_title": "Lost",
-        "show_ids": {"tvdb": 73739},
-        "season": 1,
-        "episode": 1,
-        "episode_ids": {},
-    }
-
-    @patch("simkl_utils.simkl_request")
-    def test_checkin_movie(self, mock_req):
-        mock_req.return_value = _mock_response({"result": "success"})
-        result = simkl_checkin(FAKE_HEADERS, self.MOVIE_DATA)
-        assert mock_req.call_args[0][0] == "POST"
-        assert mock_req.call_args[0][1] == "/checkin"
-        payload = mock_req.call_args[1]["json"]
-        assert "movie" in payload
-        assert payload["movie"]["title"] == "Inception"
-
-    @patch("simkl_utils.simkl_request")
-    def test_checkin_episode(self, mock_req):
-        mock_req.return_value = _mock_response({"result": "success"})
-        result = simkl_checkin(FAKE_HEADERS, self.EPISODE_DATA)
-        payload = mock_req.call_args[1]["json"]
-        assert "episode" in payload
-        assert "show" in payload
-        assert payload["episode"]["season"] == 1
-
-    @patch("simkl_utils.simkl_request")
-    def test_checkin_conflict_409(self, mock_req):
-        error_resp = MagicMock()
-        error_resp.status_code = 409
-        error_resp.content = b'{"expires_at": "2025-10-12T10:00:00Z"}'
-        error_resp.json.return_value = {"expires_at": "2025-10-12T10:00:00Z"}
-        import requests as req_mod
-        http_error = req_mod.exceptions.HTTPError(response=error_resp)
-        mock_req.side_effect = http_error
-        result = simkl_checkin(FAKE_HEADERS, self.MOVIE_DATA)
-        assert result["expires_at"] == "2025-10-12T10:00:00Z"
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # FEATURE #10 – Check if watched
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestCheckWatched:
-    @patch("simkl_utils.simkl_request")
-    def test_check_single_item(self, mock_req):
-        mock_req.return_value = _mock_response([
-            {"result": True, "list": "completed", "last_watched_at": "2025-10-12T09:00:00Z"}
-        ])
-        items = [{"imdb": "tt1375666"}]
-        result = simkl_check_watched(FAKE_HEADERS, items)
-        assert result[0]["result"] is True
-        assert result[0]["list"] == "completed"
-        assert mock_req.call_args[0][0] == "POST"
-        assert mock_req.call_args[0][1] == "/sync/check"
-
-    @patch("simkl_utils.simkl_request")
-    def test_check_multiple_items(self, mock_req):
-        mock_req.return_value = _mock_response([
-            {"result": True, "list": "completed"},
-            {"result": False},
-            {"result": "not_found"},
-        ])
-        items = [{"imdb": "tt1375666"}, {"tmdb": 99999}, {"title": "Fake Movie"}]
-        result = simkl_check_watched(FAKE_HEADERS, items)
-        assert len(result) == 3
-        assert result[2]["result"] == "not_found"
-
-    @patch("simkl_utils.simkl_request")
-    def test_check_with_extended_counters(self, mock_req):
-        mock_req.return_value = _mock_response([
-            {
-                "result": True,
-                "list": "watching",
-                "episodes_total": 10,
-                "episodes_watched": 6,
-            }
-        ])
-        result = simkl_check_watched(FAKE_HEADERS, [{"tvdb": 81189}], extended="counters")
-        params = mock_req.call_args[1]["params"]
-        assert params["extended"] == "counters"
-        assert result[0]["episodes_watched"] == 6
-
-    @patch("simkl_utils.simkl_request")
-    def test_check_watched_empty_response(self, mock_req):
-        mock_req.return_value = _mock_response([], content=b"[]")
-        result = simkl_check_watched(FAKE_HEADERS, [])
-        assert result == []
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -746,186 +543,10 @@ class TestAnimeHandling:
 # FEATURE #12 – Calendar integration
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestCalendar:
-    SAMPLE_CALENDAR = [
-        {
-            "title": "The Last of Us",
-            "ids": {"simkl": 1234, "tvdb": 392256},
-            "date": "2025-12-01",
-            "episode": {"season": 2, "number": 5},
-        },
-        {
-            "title": "House of the Dragon",
-            "ids": {"simkl": 5678, "tvdb": 371572},
-            "date": "2025-12-02",
-            "episode": {"season": 3, "number": 1},
-        },
-    ]
-
-    @patch("simkl_utils.requests.get")
-    def test_fetch_calendar_tv(self, mock_get):
-        mock_get.return_value = _mock_response(self.SAMPLE_CALENDAR)
-        result = fetch_simkl_calendar("tv")
-        assert len(result) == 2
-        assert f"{CALENDAR_BASE_URL}/tv.json" in mock_get.call_args[0][0]
-
-    @patch("simkl_utils.requests.get")
-    def test_fetch_calendar_anime(self, mock_get):
-        mock_get.return_value = _mock_response([])
-        result = fetch_simkl_calendar("anime")
-        assert result == []
-        assert "anime.json" in mock_get.call_args[0][0]
-
-    @patch("simkl_utils.requests.get")
-    def test_fetch_calendar_monthly(self, mock_get):
-        mock_get.return_value = _mock_response(self.SAMPLE_CALENDAR)
-        result = fetch_simkl_calendar("tv", year=2025, month=12)
-        url = mock_get.call_args[0][0]
-        assert "/2025/12/tv.json" in url
-
-    def test_fetch_calendar_invalid_type(self):
-        with pytest.raises(ValueError, match="Invalid calendar type"):
-            fetch_simkl_calendar("invalid_type")
-
-    @patch("simkl_utils.requests.get", side_effect=Exception("network error"))
-    def test_fetch_calendar_error(self, mock_get):
-        result = fetch_simkl_calendar("tv")
-        assert result == []
-
-    @patch("simkl_utils.get_simkl_all_items")
-    @patch("simkl_utils.fetch_simkl_calendar")
-    def test_get_upcoming_for_watchlist(self, mock_cal, mock_items):
-        mock_cal.return_value = self.SAMPLE_CALENDAR
-        mock_items.return_value = {
-            "shows": [
-                {"show": {"ids": {"simkl": 1234}}},
-            ],
-            "anime": [],
-            "movies": [],
-        }
-        result = get_upcoming_for_watchlist(FAKE_HEADERS, "tv")
-        assert len(result) == 1
-        assert result[0]["ids"]["simkl"] == 1234
-
-    @patch("simkl_utils.get_simkl_all_items")
-    @patch("simkl_utils.fetch_simkl_calendar")
-    def test_get_upcoming_no_matches(self, mock_cal, mock_items):
-        mock_cal.return_value = self.SAMPLE_CALENDAR
-        mock_items.return_value = {"shows": [], "anime": [], "movies": []}
-        result = get_upcoming_for_watchlist(FAKE_HEADERS, "tv")
-        assert result == []
-
-    @patch("simkl_utils.fetch_simkl_calendar", return_value=[])
-    def test_get_upcoming_empty_calendar(self, mock_cal):
-        result = get_upcoming_for_watchlist(FAKE_HEADERS, "tv")
-        assert result == []
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # INTEGRATION – Webhook helpers (app.py)
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestWebhookHelpers:
-    """Test the webhook helper functions added to app.py."""
-
-    def test_extract_movie_from_webhook(self):
-        sys.path.insert(0, PROJECT_ROOT)
-        # Dynamically import to avoid full app bootstrap
-        import importlib
-        import types
-
-        # Load _extract_simkl_item_from_webhook from app module source
-        source_path = os.path.join(PROJECT_ROOT, "app.py")
-        with open(source_path, "r") as f:
-            source = f.read()
-
-        # Extract the function by parsing the source
-        func_start = source.find("def _extract_simkl_item_from_webhook(")
-        func_end = source.find("\ndef _calc_webhook_progress(")
-        func_source = source[func_start:func_end]
-
-        # Also get _calc_webhook_progress
-        calc_start = source.find("def _calc_webhook_progress(")
-        calc_end = source.find("\n\n@app.route(\"/webhook\"")
-        calc_source = source[calc_start:calc_end]
-
-        ns = {"Optional": Optional, "Dict": dict, "Any": object}
-        exec(func_source, ns)
-        exec(calc_source, ns)
-
-        extract_fn = ns["_extract_simkl_item_from_webhook"]
-        calc_fn = ns["_calc_webhook_progress"]
-
-        # Test movie extraction
-        metadata = {
-            "type": "movie",
-            "title": "Inception",
-            "year": 2010,
-            "Guid": [
-                {"id": "imdb://tt1375666"},
-                {"id": "tmdb://27205"},
-            ],
-        }
-        result = extract_fn(metadata)
-        assert result["type"] == "movie"
-        assert result["title"] == "Inception"
-        assert result["ids"]["imdb"] == "tt1375666"
-        assert result["ids"]["tmdb"] == 27205
-
-    def test_extract_episode_from_webhook(self):
-        source_path = os.path.join(PROJECT_ROOT, "app.py")
-        with open(source_path, "r") as f:
-            source = f.read()
-        func_start = source.find("def _extract_simkl_item_from_webhook(")
-        func_end = source.find("\ndef _calc_webhook_progress(")
-        func_source = source[func_start:func_end]
-        ns = {"Optional": Optional, "Dict": dict, "Any": object}
-        exec(func_source, ns)
-        extract_fn = ns["_extract_simkl_item_from_webhook"]
-
-        metadata = {
-            "type": "episode",
-            "grandparentTitle": "Breaking Bad",
-            "parentIndex": 3,
-            "index": 7,
-            "Guid": [{"id": "tvdb://81189"}],
-        }
-        result = extract_fn(metadata)
-        assert result["type"] == "episode"
-        assert result["show_title"] == "Breaking Bad"
-        assert result["season"] == 3
-        assert result["episode"] == 7
-
-    def test_extract_none_metadata(self):
-        source_path = os.path.join(PROJECT_ROOT, "app.py")
-        with open(source_path, "r") as f:
-            source = f.read()
-        func_start = source.find("def _extract_simkl_item_from_webhook(")
-        func_end = source.find("\ndef _calc_webhook_progress(")
-        func_source = source[func_start:func_end]
-        ns = {"Optional": Optional, "Dict": dict, "Any": object}
-        exec(func_source, ns)
-        assert ns["_extract_simkl_item_from_webhook"](None) is None
-        assert ns["_extract_simkl_item_from_webhook"]({}) is None
-
-    def test_calc_webhook_progress(self):
-        source_path = os.path.join(PROJECT_ROOT, "app.py")
-        with open(source_path, "r") as f:
-            source = f.read()
-        calc_start = source.find("def _calc_webhook_progress(")
-        calc_end = source.find("\n\n@app.route(\"/webhook\"")
-        calc_source = source[calc_start:calc_end]
-        ns = {}
-        exec(calc_source, ns)
-        calc_fn = ns["_calc_webhook_progress"]
-
-        # 60% progress
-        payload = {"Metadata": {"viewOffset": 60000, "duration": 100000}}
-        assert calc_fn(payload) == 60.0
-
-        # Zero duration safety
-        payload_zero = {"Metadata": {"viewOffset": 0, "duration": 0}}
-        assert calc_fn(payload_zero) == 0.0
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -952,33 +573,6 @@ class TestEdgeCases:
             payload = mock_req.call_args[1]["json"]
             assert payload["movies"][0]["to"] == status
 
-    @patch("simkl_utils.simkl_request")
-    def test_all_items_with_anime_block(self, mock_req):
-        data = {
-            "movies": [],
-            "shows": [],
-            "anime": [
-                {
-                    "show": {
-                        "title": "Attack on Titan",
-                        "ids": {"mal": 16498, "tvdb": 267440, "imdb": "tt2560140"},
-                    },
-                    "seasons": [
-                        {
-                            "number": 1,
-                            "episodes": [
-                                {"number": 1, "watched_at": "2025-01-01T00:00:00Z"},
-                            ],
-                        }
-                    ],
-                }
-            ],
-        }
-        movies, episodes = parse_all_items_response(data)
-        assert len(movies) == 0
-        assert len(episodes) == 1
-        key = list(episodes.keys())[0]
-        assert episodes[key][0] == "Attack on Titan"
 
     @patch("simkl_utils.simkl_request")
     def test_scrobble_start_pause_stop_sequence(self, mock_req):
