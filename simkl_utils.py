@@ -504,7 +504,8 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
                 media = entry.get(object_key, {}) or {}
                 if media:
                     break
-            simkl_tokens |= _id_tokens(media.get("ids", {}) or {}, media_type)
+            kind = "movie" if entry.get("anime_type") == "movie" else media_type
+            simkl_tokens |= _id_tokens(media.get("ids", {}) or {}, kind)
 
     added_to_simkl = 0
     added_to_plex = 0

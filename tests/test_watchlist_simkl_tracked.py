@@ -122,3 +122,19 @@ def test_tracked_movie_does_not_hide_show_with_same_tmdb(monkeypatch):
 
     assert su.sync_watchlist_plex_simkl(plex, FH) == (1, 0)
     assert sent[0]["shows"][0]["ids"] == {"tmdb": 1399}
+
+
+def test_anime_movie_in_anime_bucket_matches_plex_movie(monkeypatch):
+    plex, _ = _plex([_plex_item("Your Name", "movie", "tmdb://372058")])
+    sent = _spy(monkeypatch, {
+        "movies": [],
+        "shows": [],
+        "anime": [{
+            "status": "completed",
+            "anime_type": "movie",
+            "show": {"title": "Your Name", "ids": {"tmdb": 372058, "anidb": 10229}},
+        }],
+    })
+
+    assert su.sync_watchlist_plex_simkl(plex, FH) == (0, 0)
+    assert sent == []
