@@ -1,8 +1,8 @@
 """Tests for connections #6 & #7: recommendations + trending -> Plex collections.
 
 Covers the shared utils helpers (ids_to_guid, match_guids_to_plex,
-sync_items_to_collection incl. reconciliation), the Trakt discovery functions,
-and the Simkl trending CDN fetch. All network / Plex access is mocked.
+sync_items_to_collection incl. reconciliation) and the Simkl trending CDN
+fetch. All network / Plex access is mocked.
 """
 
 import os
@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import utils
-import trakt_utils as tu
 import simkl_utils as su
 
 
@@ -79,55 +78,6 @@ class TestSyncItemsToCollection:
 
 
 # ---------------------------------------------------------------------------
-# Trakt discovery
-# ---------------------------------------------------------------------------
-
-class TestTraktDiscovery:
-    def test_extract_guids_wrapped_and_flat(self):
-        # trending: wrapped in "movie"; popular: flat
-        wrapped = [{"watchers": 10, "movie": {"ids": {"imdb": "ttW"}}}]
-        flat = [{"ids": {"imdb": "ttF"}}]
-        assert tu._trakt_items_to_guids(wrapped, "movies") == ["imdb://ttW"]
-        assert tu._trakt_items_to_guids(flat, "movies") == ["imdb://ttF"]
-
-    def test_get_recommendations(self, monkeypatch):
-        seen = {}
-
-        def fake(method, path, headers, **kw):
-            seen["path"] = path
-            seen["params"] = kw.get("params")
-            return SimpleNamespace(json=lambda: [{"ids": {"imdb": "tt1"}}])
-
-        monkeypatch.setattr(tu, "trakt_request", fake)
-        result = tu.get_trakt_recommendations({}, "movies", limit=25)
-        assert result == [{"ids": {"imdb": "tt1"}}]
-        assert seen["path"] == "/recommendations/movies"
-        assert seen["params"] == {"limit": 25}
-
-    def test_get_discovery_path(self, monkeypatch):
-        seen = {}
-        monkeypatch.setattr(tu, "trakt_request",
-                            lambda m, p, h, **kw: seen.update(path=p) or SimpleNamespace(json=lambda: []))
-        tu.get_trakt_discovery({}, "shows", "anticipated")
-        assert seen["path"] == "/shows/anticipated"
-
-    def test_sync_recommendations_materializes(self, monkeypatch):
-        monkeypatch.setattr(tu, "get_trakt_recommendations",
-                            lambda h, mt, **k: [{"ids": {"imdb": f"tt-{mt}"}}])
-        matched = {"calls": []}
-        monkeypatch.setattr(tu, "match_guids_to_plex",
-                            lambda plex, guids: list(guids))
-        monkeypatch.setattr(tu, "sync_items_to_collection",
-                            lambda plex, items, name, **k: matched["calls"].append((name, list(items)), ) or len(items))
-
-        total = tu.sync_trakt_recommendations_to_plex(MagicMock(), {})
-        # movies + shows -> 2 items, one collection name
-        assert total == 2
-        names = {c[0] for c in matched["calls"]}
-        assert names == {"Recommended by Trakt"}
-
-
-# ---------------------------------------------------------------------------
 # Simkl trending (CDN)
 # ---------------------------------------------------------------------------
 
@@ -178,5 +128,4 @@ class TestWiring:
         import inspect
         src = inspect.getsource(app._sync_inner)
         assert "SYNC_RECOMMENDATIONS" in src
-        assert "sync_trakt_recommendations_to_plex" in src
         assert "sync_simkl_trending_to_plex" in src

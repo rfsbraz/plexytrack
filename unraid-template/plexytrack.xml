@@ -14,12 +14,12 @@
   <Project>https://github.com/Drakonis96/plexytrack</Project>
   <ReadMe>https://github.com/Drakonis96/plexytrack/blob/main/README.md</ReadMe>
   <TemplateURL>https://raw.githubusercontent.com/Drakonis96/plexytrack-unraid-template/main/plexytrack.xml</TemplateURL>
-  <Overview>PlexyTrack synchronizes your Plex library with Trakt and/or Simkl. Watched history, ratings, and watchlists support both providers. Trakt collections and named lists can sync in both directions; with Simkl, missing Plex library titles can be added one-way to Plan to Watch while existing Simkl statuses are preserved. Simkl Custom Lists are not available through its public API. A simple web UI lets you configure sync options, select Plex users, and create backups of your data. Live Sync via Plex webhooks is also available for instant updates. After installing the container, open the WebUI to authenticate Plex and then connect Trakt and/or Simkl.</Overview>
+  <Overview>PlexyTrack synchronizes your Plex library with Simkl. Watched history, ratings, and watchlists sync between the two. Missing Plex library titles can be added one-way to Plan to Watch while existing Simkl statuses are preserved. Simkl Custom Lists are not available through its public API. A simple web UI lets you configure sync options and select Plex users. Live Sync via Plex webhooks is also available for instant updates. After installing the container, open the WebUI to authenticate Plex and then connect Simkl.</Overview>
   <Category>MediaApp:Other</Category>
   <WebUI>http://[IP]:[PORT:5030]</WebUI>
   <Icon>https://raw.githubusercontent.com/Drakonis96/plexytrack/main/static/logo2.png</Icon>
-  <ExtraSearchTerms>plex trakt simkl sync media tracker</ExtraSearchTerms>
-  <Requires>Plex Media Server and at least one configured provider: Trakt or Simkl. Plex base URL is required. Plex token is optional if you plan to authenticate through the WebUI after install.</Requires>
+  <ExtraSearchTerms>plex simkl sync media tracker</ExtraSearchTerms>
+  <Requires>Plex Media Server and a Simkl account with an API application. Plex base URL is required. Plex token is optional if you plan to authenticate through the WebUI after install.</Requires>
 
   <!-- Port -->
   <Config
@@ -77,27 +77,6 @@
     Required="false"
     Mask="true"/>
 
-  <!-- Trakt -->
-  <Config
-    Name="Trakt Client ID"
-    Target="TRAKT_CLIENT_ID"
-    Default=""
-    Description="Client ID from your Trakt API application. Required if syncing with Trakt."
-    Type="Variable"
-    Display="always"
-    Required="false"
-    Mask="false"/>
-
-  <Config
-    Name="Trakt Client Secret"
-    Target="TRAKT_CLIENT_SECRET"
-    Default=""
-    Description="Client Secret from your Trakt API application. Required if syncing with Trakt."
-    Type="Variable"
-    Display="always"
-    Required="false"
-    Mask="true"/>
-
   <!-- Simkl -->
   <Config
     Name="Simkl Client ID"
@@ -129,16 +108,6 @@
     Display="always"
     Required="false"
     Mask="false">Europe/Madrid</Config>
-
-  <Config
-    Name="Trakt Redirect URI"
-    Target="TRAKT_REDIRECT_URI"
-    Default=""
-    Description="Custom OAuth redirect URI for Trakt (optional). Leave empty for auto-detection."
-    Type="Variable"
-    Display="advanced"
-    Required="false"
-    Mask="false"/>
 
   <Config
     Name="Simkl Redirect URI"

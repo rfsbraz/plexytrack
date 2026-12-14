@@ -1,8 +1,7 @@
 """Tests for connection #3: playback progress ("continue watching") between
-Plex <-> Trakt <-> Simkl.
+Plex <-> Simkl.
 
-Trakt playback functions already have coverage in test_new_features.py; this
-file covers the Simkl scrobble lifecycle + playback helpers and the symmetric
+Covers the Simkl scrobble lifecycle + playback helpers and the symmetric
 Simkl->Plex / Plex->Simkl syncs, plus the app-level wiring/toggle.
 """
 
@@ -147,5 +146,4 @@ class TestPlaybackWiring:
         import app, inspect
         src = inspect.getsource(app._sync_inner)
         assert "SYNC_PLAYBACK" in src
-        assert "sync_playback_plex_to_trakt" in src
         assert "sync_plex_playback_to_simkl" in src

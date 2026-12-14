@@ -326,7 +326,7 @@ def ensure_collection(plex, section, name, first_item=None):
 def ids_to_guid(ids) -> Optional[str]:
     """Return a Plex-style ``prefix://id`` guid from an ids dict.
 
-    Prefers imdb -> tmdb -> tvdb -> anidb (the ids Plex/Trakt/Simkl share).
+    Prefers imdb -> tmdb -> tvdb -> anidb (the ids Plex and Simkl share).
     """
     if not isinstance(ids, dict):
         return None
@@ -428,7 +428,7 @@ def movie_key(title: str, year: Optional[int], guid: Optional[str]) -> Union[str
 
 
 def guid_to_ids(guid: Union[str, Tuple[str, str]]) -> Dict[str, Union[str, int]]:
-    """Convert a Plex GUID to a Trakt ids mapping."""
+    """Convert a Plex GUID to an ids mapping."""
     # Handle tuple format (used for episodes: (guid, episode_info))
     if isinstance(guid, tuple):
         guid = guid[0] if guid else ""
@@ -464,37 +464,10 @@ def valid_guid(guid: Optional[Union[str, Tuple]]) -> bool:
     return False
 
 
-def trakt_movie_key(m: dict) -> Union[str, Tuple[str, Optional[int]]]:
-    """Return a unique key for a Trakt movie object."""
-    ids = m.get("ids", {})
-    if ids.get("imdb"):
-        return f"imdb://{ids['imdb']}"
-    if ids.get("tmdb"):
-        return f"tmdb://{ids['tmdb']}"
-    if ids.get("tvdb"):
-        return f"tvdb://{ids['tvdb']}"
-    if ids.get("anidb"):
-        return f"anidb://{ids['anidb']}"
-    return m["title"].lower()
-
-
 def episode_key(show: str, code: str, guid: Optional[str]) -> Union[str, Tuple[str, str]]:
     if guid and guid.startswith(("imdb://", "tmdb://", "tvdb://", "anidb://")):
         return guid
     return (show.lower(), code)
-
-
-def trakt_episode_key(show: dict, e: dict) -> Union[str, Tuple[str, str]]:
-    ids = e.get("ids", {})
-    if ids.get("imdb"):
-        return f"imdb://{ids['imdb']}"
-    if ids.get("tmdb"):
-        return f"tmdb://{ids['tmdb']}"
-    if ids.get("tvdb"):
-        return f"tvdb://{ids['tvdb']}"
-    if ids.get("anidb"):
-        return f"anidb://{ids['anidb']}"
-    return (show["title"].lower(), f"S{e['season']:02d}E{e['number']:02d}")
 
 
 def simkl_episode_key(show: dict, e: dict) -> Optional[Union[str, Tuple[str, str]]]:

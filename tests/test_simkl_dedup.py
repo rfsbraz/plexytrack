@@ -1,8 +1,6 @@
 """
 Tests to verify that Plex → Simkl sync filters out items already present
 on Simkl, preventing redundant API calls (duplicate prevention).
-
-Mirrors the deduplication logic already present in the Trakt path.
 """
 
 import os
@@ -107,62 +105,6 @@ class TestSimklDedupLogic:
 
         result = self._compute_items_to_add(plex, simkl)
         assert result == set()
-
-
-class TestSimklDedupMatchesTraktPattern:
-    """
-    Verify that the Simkl dedup follows the same set-difference pattern
-    used by the Trakt sync path, ensuring parity between providers.
-    """
-
-    def test_trakt_style_movie_dedup(self):
-        """Simkl movie dedup mirrors Trakt's `guid not in trakt_movie_guids`."""
-        plex_movies = {
-            "imdb://tt0000001": {"title": "A", "year": 2020, "watched_at": "2025-01-01"},
-            "imdb://tt0000002": {"title": "B", "year": 2021, "watched_at": "2025-01-02"},
-            "imdb://tt0000003": {"title": "C", "year": 2022, "watched_at": "2025-01-03"},
-        }
-        simkl_movies = {
-            "imdb://tt0000001": ("A", 2020),
-        }
-
-        # Simkl path (set difference)
-        simkl_movie_guids = set(simkl_movies)
-        movies_to_add = set(plex_movies) - simkl_movie_guids
-
-        # Trakt path equivalent (list comprehension with `not in`)
-        trakt_movie_guids = set(simkl_movies)  # same data
-        new_movies_trakt = [
-            guid for guid in plex_movies if guid not in trakt_movie_guids
-        ]
-
-        assert movies_to_add == set(new_movies_trakt)
-        assert "imdb://tt0000001" not in movies_to_add
-        assert "imdb://tt0000002" in movies_to_add
-        assert "imdb://tt0000003" in movies_to_add
-
-    def test_trakt_style_episode_dedup(self):
-        """Simkl episode dedup mirrors Trakt's episode filtering."""
-        plex_episodes = {
-            "tvdb://100/s01e01": {"show": "X", "code": "S01E01"},
-            "tvdb://100/s01e02": {"show": "X", "code": "S01E02"},
-            "tvdb://200/s01e01": {"show": "Y", "code": "S01E01"},
-        }
-        simkl_episodes = {
-            "tvdb://100/s01e01": ("X", "S01E01"),
-            "tvdb://200/s01e01": ("Y", "S01E01"),
-        }
-
-        simkl_episode_guids = set(simkl_episodes)
-        episodes_to_add = set(plex_episodes) - simkl_episode_guids
-
-        trakt_episode_guids = set(simkl_episodes)
-        new_episodes_trakt = [
-            guid for guid in plex_episodes if guid not in trakt_episode_guids
-        ]
-
-        assert episodes_to_add == set(new_episodes_trakt)
-        assert episodes_to_add == {"tvdb://100/s01e02"}
 
 
 class TestSimklReverseDedupIntact:

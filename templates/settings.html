@@ -18,8 +18,6 @@
       </div>
       <nav class="sidebar-nav">
         <a href="{{ url_for('index') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"/><path d="M2.5 22v-6h6"/><path d="M22 11.5A10 10 0 0 0 3.2 7.2"/><path d="M2 12.5a10 10 0 0 0 18.8 4.3"/></svg>Sync</a>
-        <a href="{{ url_for('migration_page') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 16-4-4 4-4"/></svg>Migration</a>
-        <a href="{{ url_for('backup_page') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4c0-.5.2-1 .6-1.4C5 2.2 5.5 2 6 2h8.5L20 7.5V20c0 .5-.2 1-.6 1.4-.4.4-.9.6-1.4.6h-2"/><polyline points="14 2 14 8 20 8"/><path d="m3 15 2 2 4-4"/><path d="m3 21 2-2"/></svg>Backup</a>
         <a href="{{ url_for('config_page') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Tracker Login</a>
         <a href="{{ url_for('users_page') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Plex Login</a>
         <a href="{{ url_for('oauth_index') }}" class="nav-link"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" x2="3" y1="12" y2="12"/></svg>OAuth</a>
@@ -107,17 +105,6 @@
 
               <div class="disconnect-item">
                 <div class="disconnect-info">
-                  <strong>Trakt</strong>
-                  <span class="text-muted text-sm">Remove Trakt access and refresh tokens.</span>
-                </div>
-                <button class="button secondary" onclick="disconnectService('trakt')">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/></svg>
-                  Disconnect
-                </button>
-              </div>
-
-              <div class="disconnect-item">
-                <div class="disconnect-info">
                   <strong>Simkl</strong>
                   <span class="text-muted text-sm">Remove Simkl access token.</span>
                 </div>
@@ -157,27 +144,10 @@
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
               Redirect URIs
             </h2>
-            <p class="description">Manage the OAuth redirect URIs used when authorizing Trakt and Simkl. The active URI must match the one configured in your Trakt/Simkl application settings.</p>
-
-            <!-- Trakt Redirect URIs -->
-            <div class="redirect-section">
-              <h3>Trakt</h3>
-              <div class="redirect-active-info">
-                <span class="text-muted text-sm">Active:</span>
-                <code id="trakt-active-uri">{{ trakt_redirect_uri }}</code>
-              </div>
-              <div id="trakt-uri-list" class="redirect-uri-list"></div>
-              <div class="redirect-add-form">
-                <input type="url" id="trakt-new-uri" class="form-input" placeholder="https://example.com/oauth/trakt">
-                <button class="button primary" onclick="addRedirectUri('trakt')">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-                  Add
-                </button>
-              </div>
-            </div>
+            <p class="description">Manage the OAuth redirect URIs used when authorizing Simkl. The active URI must match the one configured in your Simkl application settings.</p>
 
             <!-- Simkl Redirect URIs -->
-            <div class="redirect-section mt-3">
+            <div class="redirect-section">
               <h3>Simkl</h3>
               <div class="redirect-active-info">
                 <span class="text-muted text-sm">Active:</span>
@@ -314,7 +284,6 @@
       try {
         const res = await fetch('/api/redirect_uris');
         redirectData = await res.json();
-        renderUriList('trakt');
         renderUriList('simkl');
       } catch (err) {
         console.error('Failed to load redirect URIs', err);

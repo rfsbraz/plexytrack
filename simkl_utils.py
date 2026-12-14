@@ -435,7 +435,7 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
 
     Returns ``(added_to_simkl, added_to_plex)``. Items missing from the Plex
     library cannot be added to the Discover watchlist and are skipped (same
-    behaviour as the Trakt watchlist sync).
+    behaviour as before).
     """
     watch_items = _plex_watchlist_items(plex)
     plex_index: Dict[str, object] = {}
@@ -804,7 +804,7 @@ def resolve_anime_ids(headers: dict, ids: dict, *, is_movie: bool = False) -> di
     """Resolve an item's full external id set via Simkl's id graph.
 
     Anime is frequently known by different ids on each service (Plex/AniDB,
-    Trakt/TVDB, Simkl/MAL). Given any known id, this uses Simkl's ``/redirect``
+    TVDB, Simkl/MAL). Given any known id, this uses Simkl's ``/redirect``
     (the documented "search by id" mechanism) to find the Simkl id, then reads
     the cached detail endpoint to return the merged ids (mal/anidb/tvdb/tmdb/
     imdb/simkl) so the item can be matched on the other services. Returns ``{}``

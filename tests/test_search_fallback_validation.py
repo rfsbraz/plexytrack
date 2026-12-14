@@ -1,7 +1,7 @@
-"""Regression tests for the title-search fallback in simkl_search_ids() and
-trakt_search_ids() (used when a direct Plex GUID lookup fails).
+"""Regression tests for the title-search fallback in simkl_search_ids()
+(used when a direct Plex GUID lookup fails).
 
-Both used to accept the search API's #1 result with no sanity check. Real
+It used to accept the search API's #1 result with no sanity check. Real
 case: syncing the show "Harlan Coben's Lazarus" (no usable GUID) fell back
 to a Simkl title search whose top hit was an unrelated 2025 movie just
 called "Lazarus", which then got written to watch history. These tests pin
@@ -16,7 +16,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils import is_confident_title_match
 from simkl_utils import simkl_search_ids
-from trakt_utils import trakt_search_ids
 
 
 def _mock_response(json_data):
@@ -108,21 +107,4 @@ class TestSimklSearchIdsValidation:
         mock_req.return_value = _mock_response([])
         assert simkl_search_ids({}, "Anything", is_movie=True) == {}
 
-
-class TestTraktSearchIdsValidation:
-    @patch("trakt_utils.trakt_request")
-    def test_skips_unrelated_top_result(self, mock_req):
-        mock_req.return_value = _mock_response(
-            [{"movie": {"title": "Lazarus", "year": 2025, "ids": {"imdb": "tt31186865"}}}]
-        )
-        result = trakt_search_ids({}, "Harlan Coben's Lazarus", is_movie=True)
-        assert result == {}
-
-    @patch("trakt_utils.trakt_request")
-    def test_accepts_confident_match(self, mock_req):
-        mock_req.return_value = _mock_response(
-            [{"movie": {"title": "Obsession", "year": 2026, "ids": {"imdb": "tt39365308"}}}]
-        )
-        result = trakt_search_ids({}, "Obsession", is_movie=True, year=2026)
-        assert result == {"imdb": "tt39365308"}
 

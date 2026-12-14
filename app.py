@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PlexyTrackt – Synchronizes Plex watched history with Trakt.
+PlexyTrackt – Synchronizes Plex watched history with Simkl.
 
 • Compatible with PlexAPI ≥ 4.15
 • Safe conversion of ``viewedAt`` (datetime, numeric timestamp or string)
@@ -34,7 +34,7 @@ from flask import (
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask import send_file, session
+from flask import session
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import STATE_STOPPED
 from threading import Event, Lock, Thread
@@ -61,9 +61,7 @@ from utils import (
     movie_key,
     guid_to_ids,
     valid_guid,
-    trakt_movie_key,
     episode_key,
-    trakt_episode_key,
     simkl_episode_key,
 )
 from plex_utils import (
@@ -79,31 +77,6 @@ from plex_utils import (
     save_last_plex_sync,
     load_state,
     migrate_legacy_state,
-)
-from trakt_utils import (
-    trakt_request,
-    get_trakt_history,
-    update_trakt,
-    sync_collection,
-    sync_ratings,
-    sync_liked_lists,
-    sync_collections_to_trakt,
-    sync_watchlist,
-    fetch_trakt_history_full,
-    fetch_trakt_ratings,
-    fetch_trakt_watchlist,
-    apply_trakt_ratings,
-    restore_backup,
-    get_trakt_last_activities,
-    should_sync_category,
-    load_trakt_activities,
-    save_trakt_activities,
-    import_trakt_collection,
-    sync_personal_lists_to_plex,
-    sync_playback_plex_to_trakt,
-    sync_playback_trakt_to_plex,
-    sync_trakt_recommendations_to_plex,
-    sync_trakt_discovery_to_plex,
 )
 from simkl_utils import (
     simkl_request,
@@ -128,7 +101,7 @@ from simkl_utils import (
 # --------------------------------------------------------------------------- #
 # Log level is configurable via PLEXYTRACK_LOG_LEVEL (DEBUG/INFO/WARNING/ERROR);
 # defaults to INFO. The format includes the module name so it is clear whether a
-# line comes from the web app, the Trakt/Simkl clients or the Plex helpers.
+# line comes from the web app, the Simkl client or the Plex helpers.
 _LOG_LEVEL = getattr(
     logging,
     os.environ.get("PLEXYTRACK_LOG_LEVEL", "INFO").strip().upper(),
@@ -339,7 +312,7 @@ SYNC_WATCHLISTS = False
 SYNC_PLAYBACK = False  # mirror in-progress resume points ("continue watching")
 SYNC_RECOMMENDATIONS = False  # materialize recommendations/trending as Plex collections
 LIVE_SYNC = False
-SYNC_PROVIDER = "none"  # trakt | simkl | both | none
+SYNC_PROVIDER = "none"  # simkl | none
 
 CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR") or "/config"
 STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR") or "/state"
@@ -373,7 +346,6 @@ WATCHLIST_REMOVAL_ENABLED = True
 
 # Redirect URI management – saved URIs and active selection per service
 REDIRECT_URIS = {
-    "trakt": {"saved": [], "active": ""},
     "simkl": {"saved": [], "active": ""},
 }
 
@@ -739,7 +711,9 @@ def load_provider() -> None:
         try:
             with open(PROVIDER_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            SYNC_PROVIDER = data.get("provider", "none")
+            # Trakt support was removed; a saved "trakt" choice means no provider.
+            provider = data.get("provider", "none")
+            SYNC_PROVIDER = "simkl" if provider in ("simkl", "both") else "none"
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to load provider: %s", exc)
 
@@ -793,7 +767,7 @@ def load_settings() -> None:
             # Redirect URIs
             stored_uris = data.get("redirect_uris")
             if stored_uris and isinstance(stored_uris, dict):
-                for svc in ("trakt", "simkl"):
+                for svc in ("simkl",):
                     if svc in stored_uris and isinstance(stored_uris[svc], dict):
                         REDIRECT_URIS[svc]["saved"] = stored_uris[svc].get("saved", [])
                         REDIRECT_URIS[svc]["active"] = stored_uris[svc].get("active", "")
@@ -834,28 +808,6 @@ def save_settings() -> None:
 # --------------------------------------------------------------------------- #
 # CUSTOM EXCEPTIONS
 # --------------------------------------------------------------------------- #
-class TraktAccountLimitError(Exception):
-    """Raised when Trakt returns HTTP 420 (account limit exceeded)."""
-
-    pass
-
-
-def get_trakt_redirect_uri() -> str:
-    """Return the Trakt redirect URI.
-
-    Priority: 1) active URI from settings, 2) env var, 3) request-based, 4) default.
-    """
-    # 1. Active URI saved via the UI
-    active = REDIRECT_URIS.get("trakt", {}).get("active", "")
-    if active:
-        return active
-    # 2. Environment variable
-    uri = os.environ.get("TRAKT_REDIRECT_URI")
-    if uri:
-        return uri
-    if has_request_context():
-        return request.url_root.rstrip("/") + "/oauth/trakt"
-    return "http://localhost:5030/oauth/trakt"
 
 
 def get_simkl_redirect_uri() -> str:
@@ -1033,10 +985,8 @@ def normalize_year(value: Union[str, int, None]) -> Optional[int]:
         return None
 
 
-
-
 # --------------------------------------------------------------------------- #
-# TRAKT TOKENS
+# AUTH TOKENS
 # --------------------------------------------------------------------------- #
 def load_auth() -> dict:
     """Load authentication tokens from :data:`AUTH_FILE`."""
@@ -1057,108 +1007,6 @@ def save_auth(data: dict) -> None:
             json.dump(data, f, indent=2)
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to save auth file: %s", exc)
-
-
-def load_trakt_tokens() -> bool:
-    auth = load_auth()
-    tokens = auth.get("trakt")
-    if tokens:
-        os.environ["TRAKT_ACCESS_TOKEN"] = tokens.get("access_token", "")
-        os.environ["TRAKT_REFRESH_TOKEN"] = tokens.get("refresh_token", "")
-        os.environ["TRAKT_EXPIRES_AT"] = str(tokens.get("expires_at", ""))
-        logger.info("Loaded Trakt tokens from %s", AUTH_FILE)
-        return True
-    return False
-
-
-def save_trakt_tokens(
-    access_token: str, refresh_token: Optional[str], expires_in: Optional[int] = None
-) -> None:
-    auth = load_auth()
-    auth["trakt"] = {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "expires_at": int(time.time()) + int(expires_in) if expires_in else None,
-    }
-    save_auth(auth)
-    logger.info("Saved Trakt tokens to %s", AUTH_FILE)
-
-
-def exchange_code_for_tokens(code: str) -> Optional[dict]:
-    client_id = os.environ.get("TRAKT_CLIENT_ID")
-    client_secret = os.environ.get("TRAKT_CLIENT_SECRET")
-    if not all([code, client_id, client_secret]):
-        logger.error("Missing code or Trakt client credentials.")
-        return None
-
-    payload = {
-        "code": code,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "redirect_uri": get_trakt_redirect_uri(),
-        "grant_type": "authorization_code",
-    }
-    try:
-        resp = requests.post(
-            "https://api.trakt.tv/oauth/token",
-            json=payload,
-            timeout=30,
-            headers={"User-Agent": USER_AGENT},
-        )
-        resp.raise_for_status()
-    except Exception as exc:
-        logger.error("Failed to obtain Trakt tokens: %s", exc)
-        return None
-
-    data = resp.json()
-    os.environ["TRAKT_ACCESS_TOKEN"] = data["access_token"]
-    os.environ["TRAKT_REFRESH_TOKEN"] = data.get("refresh_token")
-    save_trakt_tokens(
-        data["access_token"],
-        data.get("refresh_token"),
-        data.get("expires_in"),
-    )
-    logger.info("Trakt tokens obtained via authorization code")
-    return data
-
-
-def refresh_trakt_token() -> Optional[str]:
-    refresh_token = os.environ.get("TRAKT_REFRESH_TOKEN")
-    client_id = os.environ.get("TRAKT_CLIENT_ID")
-    client_secret = os.environ.get("TRAKT_CLIENT_SECRET")
-    if not all([refresh_token, client_id, client_secret]):
-        logger.error("Missing Trakt OAuth environment variables.")
-        return None
-
-    payload = {
-        "refresh_token": refresh_token,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "redirect_uri": get_trakt_redirect_uri(),
-        "grant_type": "refresh_token",
-    }
-    try:
-        resp = requests.post(
-            "https://api.trakt.tv/oauth/token",
-            json=payload,
-            timeout=30,
-            headers={"User-Agent": USER_AGENT},
-        )
-        resp.raise_for_status()
-    except Exception as exc:
-        logger.error("Failed to refresh Trakt token: %s", exc)
-        return None
-
-    data = resp.json()
-    os.environ["TRAKT_ACCESS_TOKEN"] = data["access_token"]
-    os.environ["TRAKT_REFRESH_TOKEN"] = data.get("refresh_token", refresh_token)
-    save_trakt_tokens(
-        data["access_token"],
-        os.environ["TRAKT_REFRESH_TOKEN"],
-        data.get("expires_in"),
-    )
-    logger.info("Trakt access token refreshed")
-    return data["access_token"]
 
 
 def load_plex_token() -> bool:
@@ -1252,82 +1100,6 @@ def exchange_code_for_simkl_tokens(code: str) -> Optional[dict]:
     return data
 
 
-
-def trakt_request(
-    method: str, endpoint: str, headers: dict, **kwargs
-) -> requests.Response:
-    url = f"https://api.trakt.tv{endpoint}"
-
-    headers.setdefault("User-Agent", USER_AGENT)
-
-    resp = requests.request(method, url, headers=headers, timeout=30, **kwargs)
-    if resp.status_code == 401:  # token expired
-        new_token = refresh_trakt_token()
-        if new_token:
-            headers["Authorization"] = f"Bearer {new_token}"
-            resp = requests.request(method, url, headers=headers, timeout=30, **kwargs)
-
-    if resp.status_code == 420:
-        msg = (
-            "Trakt API returned 420 – account limit exceeded. "
-            "Upgrade to VIP or reduce the size of your collection/watchlist."
-        )
-        logger.warning(msg)
-        raise TraktAccountLimitError(msg)
-
-    if resp.status_code == 429:
-        retry_after = int(resp.headers.get("Retry-After", "1"))
-        logger.warning(
-            "Trakt API rate limit reached. Retrying in %s seconds", retry_after
-        )
-        time.sleep(retry_after)
-        resp = requests.request(method, url, headers=headers, timeout=30, **kwargs)
-
-    resp.raise_for_status()
-    return resp
-
-
-def trakt_search_ids(
-    headers: dict,
-    title: str,
-    *,
-    is_movie: bool = True,
-    year: Optional[int] = None,
-) -> Dict[str, Union[str, int]]:
-    """Search Trakt by title and return a mapping of IDs.
-
-    If no clear result is found, returns an empty dict.
-    """
-    # Use text search endpoint
-    params = {"query": title, "type": "movie" if is_movie else "show", "limit": 1}
-    # Trakt search supports year filtering
-    if year and is_movie:
-        params["year"] = year
-    try:
-        resp = trakt_request("GET", "/search/text", headers, params=params)
-        data = resp.json()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("Trakt search failed for '%s': %s", title, exc)
-        return {}
-
-    if not isinstance(data, list) or not data:
-        return {}
-
-    # Extract the media item from the search result
-    result = data[0]
-    media_type = "movie" if is_movie else "show"
-    media_item = result.get(media_type, {})
-    
-    ids = media_item.get("ids", {}) or {}
-    # Normalize integer IDs
-    for k, v in list(ids.items()):
-        try:
-            ids[k] = int(v) if str(v).isdigit() else v
-        except Exception:
-            pass
-    return ids
-
-
 # --------------------------------------------------------------------------- #
 # SCHEDULER TASK
 # --------------------------------------------------------------------------- #
@@ -1343,7 +1115,7 @@ def validate_bidirectional_sync_config():
     if not selected_user.get("is_owner", False):
         logger.info("Bidirectional sync validation: User '%s' is a managed user - bidirectional sync will be skipped", 
                    selected_user.get("username", "Unknown"))
-        logger.info("Note: Only owner accounts support bidirectional sync (Trakt/Simkl -> Plex)")
+        logger.info("Note: Only owner accounts support bidirectional sync (Simkl -> Plex)")
         return False
     
     logger.debug("Bidirectional sync validation: User '%s' is owner - bidirectional sync enabled",
@@ -1351,21 +1123,12 @@ def validate_bidirectional_sync_config():
     return True
 
 
-def sync_watchlists_only(
-    plex=None,
-    headers=None,
-    plex_history=None,
-    trakt_history=None,
-):
-    """Synchronize watchlists without history sync.
+def sync_watchlists_only():
+    """Synchronize the Plex and Simkl watchlists without a history sync.
 
-    Supports every configured provider: Trakt (Plex ``<->`` Trakt watchlist),
-    Simkl (Plex Discover ``<->`` Simkl plan-to-watch) and the dual ``both``
-    mode. When the caller supplies an initialized ``plex``/``headers`` pair
-    (the full sync reuses this for its Trakt pass) only the Trakt path runs;
-    Simkl is driven separately inside the full sync. When run standalone (the
-    watchlist-only job) the clients are initialized here for whichever
-    provider(s) the current ``SYNC_PROVIDER`` selects.
+    Initializes the Plex and Simkl clients itself, so it can run as a
+    standalone job. Simkl's plan-to-watch list is the counterpart of the
+    Plex Discover watchlist.
     """
     logger.debug("Starting watchlist-only sync...")
 
@@ -1373,59 +1136,11 @@ def sync_watchlists_only(
         logger.info("Sync cancelled")
         return
 
-    plex_history = plex_history or set()
-    trakt_history = trakt_history or set()
-
-    logger.debug("Plex history size: %d, Trakt history size: %d", len(plex_history), len(trakt_history))
-
-    def _run_trakt_watchlist(plex_srv, trakt_headers):
-        logger.debug("Calling sync_watchlist (Trakt) function...")
-        try:
-            sync_watchlist(
-                plex_srv,
-                trakt_headers,
-                plex_history,
-                trakt_history,
-                direction=WATCHLISTS_SYNC_DIRECTION,
-            )
-            logger.debug("Trakt watchlist sync completed successfully")
-        except TraktAccountLimitError as exc:
-            logger.error("Watchlist sync skipped: %s", exc)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Watchlist sync failed: %s", exc)
-            import traceback
-            logger.debug("Watchlist sync traceback: %s", traceback.format_exc())
-        else:
-            mirror_trakt_watchlist_to_simkl(trakt_headers)
-
-    def _run_simkl_watchlist(plex_srv, simkl_headers):
-        logger.debug("Calling sync_watchlist_plex_simkl function...")
-        try:
-            sync_watchlist_plex_simkl(
-                plex_srv,
-                simkl_headers,
-                direction=WATCHLISTS_SYNC_DIRECTION,
-            )
-            logger.debug("Simkl watchlist sync completed successfully")
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Simkl watchlist sync failed: %s", exc)
-            import traceback
-            logger.debug("Simkl watchlist sync traceback: %s", traceback.format_exc())
-
-    # Caller supplied initialized Trakt clients (reused inside the full sync):
-    # run only the Trakt path — the full sync drives Simkl separately.
-    if plex is not None and headers is not None:
-        _run_trakt_watchlist(plex, headers)
-        return
-
-    # Standalone watchlist-only run: initialize clients for the configured
-    # provider(s) and sync each one.
     logger.debug("Initializing clients for standalone watchlist sync...")
-    if SYNC_PROVIDER not in ("trakt", "simkl", "both"):
-        logger.warning("Watchlist sync requires the Trakt or Simkl provider.")
+    if SYNC_PROVIDER != "simkl":
+        logger.warning("Watchlist sync requires the Simkl provider.")
         return
 
-    load_trakt_tokens()
     load_simkl_tokens()
 
     reset_cache()
@@ -1439,216 +1154,29 @@ def sync_watchlists_only(
         logger.error("No Plex server available for watchlist sync")
         return
 
-    run_trakt = SYNC_PROVIDER in ("trakt", "both")
-    run_simkl = SYNC_PROVIDER in ("simkl", "both")
-
-    if run_trakt:
-        if stop_event.is_set():
-            logger.info("Sync cancelled")
-            return
-        logger.debug("Setting up Trakt headers...")
-        if not refresh_trakt_token():
-            logger.error("Failed to refresh Trakt token. Skipping Trakt watchlist sync.")
-        else:
-            load_trakt_tokens()
-            trakt_headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {os.environ.get('TRAKT_ACCESS_TOKEN')}",
-                "trakt-api-version": "2",
-                "trakt-api-key": os.environ["TRAKT_CLIENT_ID"],
-            }
-            _run_trakt_watchlist(plex, trakt_headers)
-
-    if run_simkl:
-        if stop_event.is_set():
-            logger.info("Sync cancelled")
-            return
-        logger.debug("Setting up Simkl headers...")
-        simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
-        if not (simkl_token and simkl_client_id):
-            logger.error("Simkl is not configured. Skipping Simkl watchlist sync.")
-        else:
-            simkl_headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {simkl_token}",
-                "simkl-api-key": simkl_client_id,
-            }
-            _run_simkl_watchlist(plex, simkl_headers)
-
-
-def mirror_trakt_watchlist_to_simkl(headers) -> None:
-    """Mirror current Trakt watchlist items into Simkl plan-to-watch list."""
+    logger.debug("Setting up Simkl headers...")
+    simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
+    simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
+    if not (simkl_token and simkl_client_id):
+        logger.error("Simkl is not configured. Skipping Simkl watchlist sync.")
+        return
+    simkl_headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {simkl_token}",
+        "simkl-api-key": simkl_client_id,
+    }
+    logger.debug("Calling sync_watchlist_plex_simkl function...")
     try:
-        simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
-        if not (simkl_token and simkl_client_id):
-            return
-
-        from simkl_utils import add_items_to_simkl_list
-
-        trakt_watchlist = fetch_trakt_watchlist(headers)
-        movies_payload = []
-        shows_payload = []
-
-        for it in trakt_watchlist.get("movies", []) or []:
-            mv = it.get("movie", {}) if isinstance(it, dict) else {}
-            ids = mv.get("ids", {}) or {}
-            obj = {"title": mv.get("title"), "ids": ids}
-            year = normalize_year(mv.get("year"))
-            if year is not None:
-                obj["year"] = year
-            movies_payload.append(obj)
-
-        for it in trakt_watchlist.get("shows", []) or []:
-            sh = it.get("show", {}) if isinstance(it, dict) else {}
-            ids = sh.get("ids", {}) or {}
-            obj = {"title": sh.get("title"), "ids": ids}
-            year = normalize_year(sh.get("year"))
-            if year is not None:
-                obj["year"] = year
-            shows_payload.append(obj)
-
-        if movies_payload or shows_payload:
-            simkl_headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {simkl_token}",
-                "simkl-api-key": simkl_client_id,
-            }
-            add_items_to_simkl_list(
-                simkl_headers,
-                movies=movies_payload if movies_payload else None,
-                shows=shows_payload if shows_payload else None,
-                target_list="plantowatch",
-            )
-            logger.info(
-                "Mirrored %d Trakt watchlist movies and %d shows to Simkl plan-to-watch",
-                len(movies_payload),
-                len(shows_payload),
-            )
+        sync_watchlist_plex_simkl(
+            plex,
+            simkl_headers,
+            direction=WATCHLISTS_SYNC_DIRECTION,
+        )
+        logger.debug("Simkl watchlist sync completed successfully")
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not mirror Trakt watchlist to Simkl: %s", exc)
-
-
-def _trakt_cat_changed(current, previous, category, key) -> bool:
-    """Return whether a Trakt category changed vs the previous activity snapshot.
-
-    Thin wrapper around :func:`should_sync_category` that pulls the previous
-    per-category timestamp out of the persisted snapshot. Fails open (returns
-    ``True``) whenever change cannot be proven.
-    """
-    prev_ts = (previous.get(category) or {}).get(key) if previous else None
-    return should_sync_category(current, prev_ts, category, key)
-
-
-def _resolve_dual_providers():
-    """Return the ordered list of providers to run in dual mode.
-
-    Only providers with an available access token are included, so a partially
-    configured "both" selection degrades gracefully to whatever is connected.
-    """
-    load_trakt_tokens()
-    load_simkl_tokens()
-    providers = []
-    if os.environ.get("TRAKT_ACCESS_TOKEN"):
-        providers.append("trakt")
-    if os.environ.get("SIMKL_ACCESS_TOKEN"):
-        providers.append("simkl")
-    return providers
-
-
-def _provider_headers(provider):
-    """Return API headers for ``provider`` or ``None`` if it isn't configured."""
-    if provider == "trakt":
-        token = os.environ.get("TRAKT_ACCESS_TOKEN")
-        client = os.environ.get("TRAKT_CLIENT_ID")
-        if not (token and client):
-            return None
-        return {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "trakt-api-version": "2",
-            "trakt-api-key": client,
-        }
-    if provider == "simkl":
-        token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        client = os.environ.get("SIMKL_CLIENT_ID")
-        if not (token and client):
-            return None
-        return {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "simkl-api-key": client,
-        }
-    return None
-
-
-def _run_cross_service_bridge():
-    """Reconcile Trakt <-> Simkl directly (connection #2).
-
-    Runs after both dual-mode provider passes so that data originating on one
-    service (rather than on Plex) also lands on the other. Gated by the same
-    per-type toggles used elsewhere and isolated so a failure never aborts sync.
-    """
-    trakt_headers = _provider_headers("trakt")
-    simkl_headers = _provider_headers("simkl")
-    if not (trakt_headers and simkl_headers):
-        return
-    try:
-        from bridge_utils import run_trakt_simkl_bridge
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Could not load cross-service bridge: %s", exc)
-        return
-    logger.info("Running direct Trakt<->Simkl bridge…")
-    result = run_trakt_simkl_bridge(
-        trakt_headers,
-        simkl_headers,
-        ratings=SYNC_RATINGS,
-        watchlist=SYNC_WATCHLISTS,
-        history=SYNC_WATCHED,
-    )
-    logger.info("Trakt<->Simkl bridge summary: %s", result or "nothing to do")
-
-
-def _sync_dual():
-    """Run the full sync pipeline against Trakt and Simkl in a single pass.
-
-    The Plex "last sync" window is frozen up front and only advanced once every
-    provider has finished, so neither provider consumes the other's incremental
-    window. Each provider pass is fully isolated: a failure in one is logged and
-    the next provider still runs.
-    """
-    providers = _resolve_dual_providers()
-    if not providers:
-        logger.error("Dual-provider sync selected but no Trakt/Simkl tokens are available.")
-        return
-
-    frozen_last_sync = load_last_plex_sync()
-    logger.info("Dual-provider sync starting for: %s", ", ".join(providers))
-    for prov in providers:
-        if stop_event.is_set():
-            logger.info("Dual sync cancelled before %s pass", prov)
-            return
-        logger.info("──── Dual sync pass: %s ────", prov)
-        try:
-            _sync_inner(provider=prov, shared_last_sync=frozen_last_sync, defer_save=True)
-        except Exception as exc:  # noqa: BLE001
-            import traceback
-            logger.error("Dual sync pass for %s crashed: %s", prov, exc)
-            logger.error("Traceback: %s", traceback.format_exc())
-
-    # Directly reconcile Trakt <-> Simkl for anything that originated on either
-    # service (not via Plex). Only meaningful when both are connected.
-    if not stop_event.is_set() and set(providers) == {"trakt", "simkl"}:
-        try:
-            _run_cross_service_bridge()
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Cross-service bridge crashed: %s", exc)
-
-    # Advance the shared Plex window only after both providers are done.
-    if SYNC_WATCHED and not stop_event.is_set():
-        save_last_plex_sync(datetime.utcnow().isoformat() + "Z")
-    logger.info("Dual-provider sync finished.")
+        logger.error("Simkl watchlist sync failed: %s", exc)
+        import traceback
+        logger.debug("Simkl watchlist sync traceback: %s", traceback.format_exc())
 
 
 def sync(trigger: str = "scheduled"):
@@ -1660,10 +1188,7 @@ def sync(trigger: str = "scheduled"):
     errors_before = log_buffer_handler.error_count()
     result = "success"
     try:
-        if SYNC_PROVIDER == "both":
-            _sync_dual()
-        else:
-            _sync_inner()
+        _sync_inner()
     except Exception as exc:
         result = "error"
         import traceback
@@ -1705,17 +1230,8 @@ def sync_watchlists_job(trigger: str = "scheduled"):
         _mark_sync_finish(result)
 
 
-def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
-    """Internal sync logic (called under _sync_lock).
-
-    ``provider`` overrides the globally-selected provider for this pass (used by
-    dual-provider mode to run once for Trakt and once for Simkl). When
-    ``shared_last_sync`` is supplied it is used instead of loading the persisted
-    value, and ``defer_save`` suppresses advancing the persisted "last sync"
-    timestamp – both let :func:`_sync_dual` freeze a single Plex window across
-    providers and only advance it after every provider has finished.
-    """
-    active_provider = provider if provider is not None else SYNC_PROVIDER
+def _sync_inner():
+    """Internal sync logic (called under _sync_lock)."""
     if stop_event.is_set():
         logger.info("Sync aborted before start")
         return
@@ -1746,22 +1262,10 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
     
     # Reload all tokens (Plex token may have been saved to auth.json)
     load_plex_token()
-    trakt_enabled = load_trakt_tokens()
     simkl_enabled = load_simkl_tokens()
 
     headers = {}
-    if active_provider == "trakt" and trakt_enabled:
-        if not refresh_trakt_token():
-            logger.error("Failed to refresh Trakt token. Aborting sync.")
-            return
-        load_trakt_tokens()
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {os.environ.get('TRAKT_ACCESS_TOKEN')}",
-            "trakt-api-version": "2",
-            "trakt-api-key": os.environ["TRAKT_CLIENT_ID"],
-        }
-    elif active_provider == "simkl" and simkl_enabled:
+    if simkl_enabled:
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {os.environ.get('SIMKL_ACCESS_TOKEN')}",
@@ -1773,13 +1277,8 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
     # calls; when they succeed we can skip service -> Plex pulls whose category
     # has not changed since the previous sync. Any failure leaves the snapshot
     # as ``None`` and every category is pulled as before ("fail open").
-    trakt_activities = None
-    prev_trakt_activities = {}
     simkl_activities = None
-    if active_provider == "trakt" and headers:
-        trakt_activities = get_trakt_last_activities(headers)
-        prev_trakt_activities = load_trakt_activities()
-    elif active_provider == "simkl" and headers:
+    if headers:
         simkl_activities = get_simkl_last_activities(headers)
 
     # Get history for the selected user
@@ -1789,360 +1288,176 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
         return
 
     try:
-        # Load lastSync once so both Plex and Trakt use the same window. In
-        # dual-provider mode the caller freezes this window and passes it in so
-        # every provider sees the same incremental range.
-        last_sync = shared_last_sync if shared_last_sync is not None else load_last_plex_sync()
+        # Load lastSync once so Plex and Simkl use the same window.
+        last_sync = load_last_plex_sync()
         is_incremental = last_sync is not None
 
-        # Trakt truncates watched_at to the nearest minute, so we subtract a
-        # 2-minute safety margin to avoid missing items added near the boundary.
-        trakt_date_from = None
-        if last_sync:
-            try:
-                from datetime import timedelta
-                ls_dt = datetime.fromisoformat(last_sync.replace("Z", "+00:00"))
-                trakt_date_from = (ls_dt - timedelta(minutes=2)).isoformat().replace("+00:00", "Z")
-            except Exception:
-                trakt_date_from = last_sync
+        logger.info("Provider: Simkl")
+        simkl_movies, simkl_episodes = get_simkl_history(
+            headers, date_from=last_sync
+        )
+        logger.info(
+            "Retrieved %d movies and %d episodes from Simkl",
+            len(simkl_movies),
+            len(simkl_episodes),
+        )
 
-        if active_provider == "trakt":
-            logger.info("Provider: Trakt")
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return
+        
+        # Fetch Plex history (incremental if lastSync exists, full on first run)
+        plex_movies, plex_episodes = get_selected_user_history(mindate=last_sync)
+        logger.info("Found %d movies and %d episodes in Plex history.",
+                   len(plex_movies), len(plex_episodes))
+
+        # Filter out items already on Simkl to avoid redundant API calls
+        simkl_movie_guids = set(simkl_movies)
+        simkl_episode_guids = set(simkl_episodes)
+        movies_to_add = set(plex_movies) - simkl_movie_guids
+
+        # Episode keys differ between Plex (episode-level GUID like
+        # "imdb://tt10864014") and Simkl (show-level tuple like
+        # ("imdb://tt9055008", "S01E03")).  Build a secondary lookup
+        # by (show_title, code) to catch matches across key formats.
+        simkl_episodes_by_show_code = set()
+        for _guid, (_show_title, _code, _wa) in simkl_episodes.items():
+            if isinstance(_show_title, str):
+                simkl_episodes_by_show_code.add((_show_title.lower(), _code.upper()))
+
+        episodes_to_add = set()
+        for e_key in set(plex_episodes):
+            if e_key in simkl_episode_guids:
+                continue
+            ep_info = plex_episodes[e_key]
+            show_code = (ep_info["show"].lower(), ep_info["code"].upper())
+            if show_code in simkl_episodes_by_show_code:
+                continue
+            episodes_to_add.add(e_key)
+            episodes_to_add.add(e_key)
+
+        logger.info(
+            "Found %d movies and %d episodes to add to Simkl",
+            len(movies_to_add),
+            len(episodes_to_add),
+        )
+
+        movies_to_add_fmt = [
+            (
+                plex_movies[m]["title"],
+                plex_movies[m]["year"],
+                m,
+                plex_movies[m].get("watched_at"),
+            )
+            for m in movies_to_add
+        ]
+
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return
+        # Each episode needs the SHOW GUID (not the episode's) so Simkl can
+        # identify the series correctly.
+        episodes_to_add_fmt = []
+        for e in episodes_to_add:
+            if stop_event.is_set():
+                logger.info("Sync cancelled")
+                return
+            ep_info = plex_episodes[e]
+            show_title = ep_info["show"]
+            code = ep_info["code"]
+            watched_at = ep_info.get("watched_at")
+
+            # Try to resolve the show from the Plex library to get a
+            # show-level GUID (imdb/tmdb/tvdb).
+            show_guid = None
             try:
-                # Use incremental Trakt fetch when lastSync exists so that
-                # bidirectional comparison uses the same time window as Plex.
-                trakt_movies, trakt_episodes = get_trakt_history(
-                    headers, date_from=trakt_date_from
-                )
+                show_obj = get_show_from_library(sync_plex, show_title)
+                if show_obj:
+                    show_guid = imdb_guid(show_obj) or best_guid(show_obj)
             except Exception as exc:
-                logger.error("Failed to retrieve Trakt history: %s", exc)
-                trakt_movies, trakt_episodes = {}, {}
+                logger.debug("Failed to obtain GUID for show %s: %s", show_title, exc)
 
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            
-            # Fetch Plex history (incremental if lastSync exists, full on first run)
-            plex_movies, plex_episodes = get_selected_user_history(mindate=last_sync)
-            logger.info("Found %d movies and %d episodes in Plex history.",
-                       len(plex_movies), len(plex_episodes))
-            plex_movie_guids = set(plex_movies.keys())
-            plex_episode_guids = set(plex_episodes.keys())
-            trakt_movie_guids = set(trakt_movies.keys())
-            trakt_episode_guids = set(trakt_episodes.keys())
+            # Fall back to the episode GUID when no show-level GUID exists.
+            if show_guid is None:
+                show_guid = e
 
-            logger.info(
-                "Plex history:   %d movies, %d episodes",
-                len(plex_movie_guids),
-                len(plex_episode_guids),
-            )
-            logger.info(
-                "Trakt history:  %d movies, %d episodes",
-                len(trakt_movie_guids),
-                len(trakt_episode_guids),
-            )
-
-            # Always do full sync for Plex - compare against what's already in Trakt
-            # This ensures reliable episode detection without timestamp comparison issues
-            new_movies = [
-                (data["title"], data["year"], data.get("watched_at"), guid)
-                for guid, data in plex_movies.items()
-                if guid not in trakt_movie_guids
-            ]
-            new_episodes = [
-                (data["show"], data["code"], data.get("watched_at"), guid)
-                for guid, data in plex_episodes.items()
-                if guid not in trakt_episode_guids
-            ]
-
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-
-            if SYNC_WATCHED and HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
-                try:
-                    update_trakt(headers, new_movies, new_episodes)
-                except Exception as exc:
-                    logger.error("Failed updating Trakt history: %s", exc)
-
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-
-            missing_movies = {
-                (title, year, guid)
-                for guid, (title, year, *_rest) in trakt_movies.items()
-                if guid not in plex_movie_guids
-            }
-            missing_episodes = {
-                (show, code, guid)
-                for guid, (show, code, *_rest) in trakt_episodes.items()
-                if guid not in plex_episode_guids
-            }
-            
-            # Bidirectional sync: Mark missing items as watched for selected user (only for owner users)
-            if HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX) and selected_user.get("is_owner", False):
-                # Safety: if Plex returned 0 items but provider has many, the Plex
-                # connection likely failed — skip bidirectional sync entirely.
-                # Only applies to FULL syncs; during incremental syncs, 0 items is
-                # normal when nothing new has been watched since lastSync.
-                if not _plex_connection_ok:
-                    logger.warning("Skipping bidirectional sync: Plex connection was not verified successfully.")
-                elif not is_incremental and len(plex_movie_guids) == 0 and len(plex_episode_guids) == 0 and (len(trakt_movie_guids) > 0 or len(trakt_episode_guids) > 0):
-                    logger.warning("Skipping bidirectional sync: Plex returned 0 items while Trakt has %d. "
-                                   "This likely indicates a Plex connection issue.", 
-                                   len(trakt_movie_guids) + len(trakt_episode_guids))
-                elif missing_movies or missing_episodes:
-                    total_items = len(missing_movies) + len(missing_episodes)
-                    
-                    # Safety check: if too many items, limit for safety
-                    if total_items > 100:
-                        logger.warning("Bidirectional sync wants to mark %d items as watched. This is a large number!", total_items)
-                        logger.warning("This might indicate that your Plex history isn't being read correctly.")
-                        logger.warning("Consider checking your Plex connection and running a manual sync first.")
-                        
-                        # For safety, limit to first 50 items of each type
-                        missing_movies = list(missing_movies)[:50]
-                        missing_episodes = list(missing_episodes)[:50]
-                        logger.warning("Limiting bidirectional sync to first 50 movies and 50 episodes for safety.")
-                    
-                    start_time = time.time()
-                    logger.info("Bidirectional sync: Marking %d movies and %d episodes as watched for user %s (%s)", 
-                               len(missing_movies), len(missing_episodes), 
-                               selected_user["username"], selected_user["role"])
-                    
-                    # Batch process movies - collect results first
-                    movie_start = time.time()
-                    movie_results = []
-                    for title, year, guid in missing_movies:
-                        if stop_event.is_set():
-                            logger.info("Sync cancelled")
-                            return
-                        try:
-                            if mark_as_watched_for_user(
-                                guid,
-                                "movie",
-                                selected_user,
-                                title=title,
-                                year=year,
-                            ):
-                                movie_results.append((title, year, True))
-                                logger.debug("Marked movie as watched: %s (%s)", title, year)
-                            else:
-                                movie_results.append((title, year, False))
-                        except Exception as exc:
-                            logger.warning("Failed to mark movie as watched for %s: %s (%s) - %s", 
-                                         selected_user["username"], title, year, exc)
-                            movie_results.append((title, year, False))
-                    movie_duration = time.time() - movie_start
-                    
-                    # Batch process episodes - collect results first
-                    episode_start = time.time()
-                    episode_results = []
-                    for show, code, guid in missing_episodes:
-                        if stop_event.is_set():
-                            logger.info("Sync cancelled")
-                            return
-                        try:
-                            if mark_as_watched_for_user(
-                                guid,
-                                "episode",
-                                selected_user,
-                                show_title=show,
-                                code=code,
-                            ):
-                                episode_results.append((show, code, True))
-                                logger.debug("Marked episode as watched: %s %s", show, code)
-                            else:
-                                episode_results.append((show, code, False))
-                        except Exception as exc:
-                            logger.warning("Failed to mark episode as watched for %s: %s %s - %s", 
-                                         selected_user["username"], show, code, exc)
-                            episode_results.append((show, code, False))
-                    episode_duration = time.time() - episode_start
-                    
-                    # Log summary of results with timing
-                    successful_movies = sum(1 for _, _, success in movie_results if success)
-                    successful_episodes = sum(1 for _, _, success in episode_results if success)
-                    total_duration = time.time() - start_time
-                    
-                    logger.info("Bidirectional sync completed: %d/%d movies (%.1fs) and %d/%d episodes (%.1fs) marked as watched for %s (total: %.1fs)",
-                               successful_movies, len(missing_movies), movie_duration,
-                               successful_episodes, len(missing_episodes), episode_duration,
-                               selected_user["username"], total_duration)
-            elif HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
-                if missing_movies or missing_episodes:
-                    logger.info("Skipping bidirectional sync for managed user %s: %d movies and %d episodes would have been synced from Trakt to Plex",
-                               selected_user["username"], len(missing_movies), len(missing_episodes))
-
-        elif active_provider == "simkl":
-            logger.info("Provider: Simkl")
-            simkl_movies, simkl_episodes = get_simkl_history(
-                headers, date_from=last_sync
-            )
-            logger.info(
-                "Retrieved %d movies and %d episodes from Simkl",
-                len(simkl_movies),
-                len(simkl_episodes),
-            )
-
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            
-            # Fetch Plex history (incremental if lastSync exists, full on first run)
-            plex_movies, plex_episodes = get_selected_user_history(mindate=last_sync)
-            logger.info("Found %d movies and %d episodes in Plex history.",
-                       len(plex_movies), len(plex_episodes))
-
-            # Filter out items already on Simkl to avoid redundant API calls
-            simkl_movie_guids = set(simkl_movies)
-            simkl_episode_guids = set(simkl_episodes)
-            movies_to_add = set(plex_movies) - simkl_movie_guids
-
-            # Episode keys differ between Plex (episode-level GUID like
-            # "imdb://tt10864014") and Simkl (show-level tuple like
-            # ("imdb://tt9055008", "S01E03")).  Build a secondary lookup
-            # by (show_title, code) to catch matches across key formats.
-            simkl_episodes_by_show_code = set()
-            for _guid, (_show_title, _code, _wa) in simkl_episodes.items():
-                if isinstance(_show_title, str):
-                    simkl_episodes_by_show_code.add((_show_title.lower(), _code.upper()))
-
-            episodes_to_add = set()
-            for e_key in set(plex_episodes):
-                if e_key in simkl_episode_guids:
-                    continue
-                ep_info = plex_episodes[e_key]
-                show_code = (ep_info["show"].lower(), ep_info["code"].upper())
-                if show_code in simkl_episodes_by_show_code:
-                    continue
-                episodes_to_add.add(e_key)
-                episodes_to_add.add(e_key)
-
-            logger.info(
-                "Found %d movies and %d episodes to add to Simkl",
-                len(movies_to_add),
-                len(episodes_to_add),
-            )
-
-            movies_to_add_fmt = [
+            episodes_to_add_fmt.append(
                 (
-                    plex_movies[m]["title"],
-                    plex_movies[m]["year"],
-                    m,
-                    plex_movies[m].get("watched_at"),
+                    show_title,
+                    code,
+                    show_guid,
+                    watched_at,
                 )
-                for m in movies_to_add
-            ]
+            )
+        
+        if SYNC_WATCHED and HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
+            if movies_to_add_fmt or episodes_to_add_fmt:
+                update_simkl(headers, movies_to_add_fmt, episodes_to_add_fmt)
 
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            # Each episode needs the SHOW GUID (not the episode's) so Simkl can
-            # identify the series correctly.
-            episodes_to_add_fmt = []
-            for e in episodes_to_add:
-                if stop_event.is_set():
-                    logger.info("Sync cancelled")
-                    return
-                ep_info = plex_episodes[e]
-                show_title = ep_info["show"]
-                code = ep_info["code"]
-                watched_at = ep_info.get("watched_at")
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return
 
-                # Try to resolve the show from the Plex library to get a
-                # show-level GUID (imdb/tmdb/tvdb).
-                show_guid = None
-                try:
-                    show_obj = get_show_from_library(sync_plex, show_title)
-                    if show_obj:
-                        show_guid = imdb_guid(show_obj) or best_guid(show_obj)
-                except Exception as exc:
-                    logger.debug("Failed to obtain GUID for show %s: %s", show_title, exc)
-
-                # Fall back to the episode GUID when no show-level GUID exists.
-                if show_guid is None:
-                    show_guid = e
-
-                episodes_to_add_fmt.append(
-                    (
-                        show_title,
-                        code,
-                        show_guid,
-                        watched_at,
-                    )
-                )
-            
-            if SYNC_WATCHED and HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
-                if movies_to_add_fmt or episodes_to_add_fmt:
-                    update_simkl(headers, movies_to_add_fmt, episodes_to_add_fmt)
-
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-
-            # Plex <- Simkl (only for owner users)
-            if HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX) and selected_user.get("is_owner", False):
-                # Safety: skip if Plex connection is suspect or incremental sync returned 0 items
-                if not _plex_connection_ok:
-                    logger.warning("Skipping bidirectional sync (Simkl -> Plex): Plex connection was not verified successfully.")
-                elif not is_incremental and len(plex_movies) == 0 and len(plex_episodes) == 0 and (len(simkl_movies) > 0 or len(simkl_episodes) > 0):
-                    logger.warning("Skipping bidirectional sync (Simkl -> Plex): Plex returned 0 items while Simkl has %d. "
-                                   "This likely indicates a Plex connection issue.",
-                                   len(simkl_movies) + len(simkl_episodes))
-                else:
-                    movies_to_add_plex = set(simkl_movies) - set(plex_movies)
-                    # Secondary lookup by (show_title, code) for Plex episodes
-                    plex_episodes_by_show_code = set()
-                    for _guid, _ep_info in plex_episodes.items():
-                        plex_episodes_by_show_code.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
-                    episodes_to_add_plex = set()
-                    for e_key in set(simkl_episodes):
-                        if e_key in set(plex_episodes):
-                            continue
-                        ep_info = simkl_episodes[e_key]
-                        show_code = (ep_info[0].lower(), ep_info[1].upper())
-                        if show_code in plex_episodes_by_show_code:
-                            continue
-                        episodes_to_add_plex.add(e_key)
-                    logger.info(
-                        "Found %d movies and %d episodes to add to Plex",
-                        len(movies_to_add_plex),
-                        len(episodes_to_add_plex),
-                    )
-                    movies_to_add_plex_fmt = {
-                        (simkl_movies[m][0], simkl_movies[m][1], m)
-                        for m in movies_to_add_plex
-                    }
-                    episodes_to_add_plex_fmt = {
-                        (simkl_episodes[e][0], simkl_episodes[e][1], e)
-                        for e in episodes_to_add_plex
-                    }
-                    if movies_to_add_plex_fmt or episodes_to_add_plex_fmt:
-                        if stop_event.is_set():
-                            logger.info("Sync cancelled")
-                            return
-                        update_plex(sync_plex, movies_to_add_plex_fmt, episodes_to_add_plex_fmt)
-            elif HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
+        # Plex <- Simkl (only for owner users)
+        if HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX) and selected_user.get("is_owner", False):
+            # Safety: skip if Plex connection is suspect or incremental sync returned 0 items
+            if not _plex_connection_ok:
+                logger.warning("Skipping bidirectional sync (Simkl -> Plex): Plex connection was not verified successfully.")
+            elif not is_incremental and len(plex_movies) == 0 and len(plex_episodes) == 0 and (len(simkl_movies) > 0 or len(simkl_episodes) > 0):
+                logger.warning("Skipping bidirectional sync (Simkl -> Plex): Plex returned 0 items while Simkl has %d. "
+                               "This likely indicates a Plex connection issue.",
+                               len(simkl_movies) + len(simkl_episodes))
+            else:
                 movies_to_add_plex = set(simkl_movies) - set(plex_movies)
                 # Secondary lookup by (show_title, code) for Plex episodes
-                plex_episodes_by_show_code_log = set()
+                plex_episodes_by_show_code = set()
                 for _guid, _ep_info in plex_episodes.items():
-                    plex_episodes_by_show_code_log.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
+                    plex_episodes_by_show_code.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
                 episodes_to_add_plex = set()
                 for e_key in set(simkl_episodes):
                     if e_key in set(plex_episodes):
                         continue
                     ep_info = simkl_episodes[e_key]
                     show_code = (ep_info[0].lower(), ep_info[1].upper())
-                    if show_code in plex_episodes_by_show_code_log:
+                    if show_code in plex_episodes_by_show_code:
                         continue
                     episodes_to_add_plex.add(e_key)
-                if movies_to_add_plex or episodes_to_add_plex:
-                    logger.info("Skipping bidirectional sync for managed user %s: %d movies and %d episodes would have been synced from Simkl to Plex", 
-                               selected_user["username"], len(movies_to_add_plex), len(episodes_to_add_plex))
-
+                logger.info(
+                    "Found %d movies and %d episodes to add to Plex",
+                    len(movies_to_add_plex),
+                    len(episodes_to_add_plex),
+                )
+                movies_to_add_plex_fmt = {
+                    (simkl_movies[m][0], simkl_movies[m][1], m)
+                    for m in movies_to_add_plex
+                }
+                episodes_to_add_plex_fmt = {
+                    (simkl_episodes[e][0], simkl_episodes[e][1], e)
+                    for e in episodes_to_add_plex
+                }
+                if movies_to_add_plex_fmt or episodes_to_add_plex_fmt:
+                    if stop_event.is_set():
+                        logger.info("Sync cancelled")
+                        return
+                    update_plex(sync_plex, movies_to_add_plex_fmt, episodes_to_add_plex_fmt)
+        elif HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
+            movies_to_add_plex = set(simkl_movies) - set(plex_movies)
+            # Secondary lookup by (show_title, code) for Plex episodes
+            plex_episodes_by_show_code_log = set()
+            for _guid, _ep_info in plex_episodes.items():
+                plex_episodes_by_show_code_log.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
+            episodes_to_add_plex = set()
+            for e_key in set(simkl_episodes):
+                if e_key in set(plex_episodes):
+                    continue
+                ep_info = simkl_episodes[e_key]
+                show_code = (ep_info[0].lower(), ep_info[1].upper())
+                if show_code in plex_episodes_by_show_code_log:
+                    continue
+                episodes_to_add_plex.add(e_key)
+            if movies_to_add_plex or episodes_to_add_plex:
+                logger.info("Skipping bidirectional sync for managed user %s: %d movies and %d episodes would have been synced from Simkl to Plex", 
+                           selected_user["username"], len(movies_to_add_plex), len(episodes_to_add_plex))
 
 
     except Exception as exc:  # noqa: BLE001
@@ -2152,42 +1467,16 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
 
     # Ratings sync
     if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
-        if active_provider == "trakt":
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            try:
-                sync_ratings(sync_plex, headers)
-            except Exception as exc:
-                logger.error("Ratings sync (Plex -> Trakt) failed: %s", exc)
-        elif active_provider == "simkl":
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            try:
-                sync_simkl_ratings(sync_plex, headers)
-            except Exception as exc:
-                logger.error("Ratings sync (Plex -> Simkl) failed: %s", exc)
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return
+        try:
+            sync_simkl_ratings(sync_plex, headers)
+        except Exception as exc:
+            logger.error("Ratings sync (Plex -> Simkl) failed: %s", exc)
 
     if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
-        if active_provider == "trakt" and selected_user.get("is_owner", False):
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            ratings_changed = (
-                _trakt_cat_changed(trakt_activities, prev_trakt_activities, "movies", "rated_at")
-                or _trakt_cat_changed(trakt_activities, prev_trakt_activities, "episodes", "rated_at")
-                or _trakt_cat_changed(trakt_activities, prev_trakt_activities, "shows", "rated_at")
-                or _trakt_cat_changed(trakt_activities, prev_trakt_activities, "seasons", "rated_at")
-            )
-            if not ratings_changed:
-                logger.info("Skipping Trakt ratings import (delta): unchanged since last sync")
-            else:
-                try:
-                    apply_trakt_ratings(sync_plex, headers)
-                except Exception as exc:
-                    logger.error("Ratings sync (Trakt -> Plex) failed: %s", exc)
-        elif active_provider == "simkl" and selected_user.get("is_owner", False):
+        if selected_user.get("is_owner", False):
             if stop_event.is_set():
                 logger.info("Sync cancelled")
                 return
@@ -2202,32 +1491,7 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
                 except Exception as exc:
                     logger.error("Ratings sync (Simkl -> Plex) failed: %s", exc)
 
-    if SYNC_WATCHLISTS and active_provider == "trakt":
-        if stop_event.is_set():
-            logger.info("Sync cancelled")
-            return
-        # Ensure these variables are defined, initialize as empty sets if not
-        try:
-            plex_history_guids = plex_movie_guids | plex_episode_guids
-            trakt_history_guids = trakt_movie_guids | trakt_episode_guids
-        except NameError:
-            # Variables not defined (e.g., if only watchlist sync is enabled)
-            logger.debug("History variables not defined, using empty sets for watchlist sync")
-            plex_history_guids = set()
-            trakt_history_guids = set()
-        
-        try:
-            sync_watchlists_only(
-                sync_plex,
-                headers,
-                plex_history_guids,
-                trakt_history_guids,
-            )
-        except Exception as exc:
-            logger.error("Watchlist sync failed: %s", exc)
-
-        mirror_trakt_watchlist_to_simkl(headers)
-    elif SYNC_WATCHLISTS and active_provider == "simkl":
+    if SYNC_WATCHLISTS:
         if stop_event.is_set():
             logger.info("Sync cancelled")
             return
@@ -2243,60 +1507,20 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
             logger.info("Sync cancelled")
             return
         try:
-            if active_provider == "trakt":
-                sync_collection(sync_plex, headers)
-            elif active_provider == "simkl":
-                sync_plex_collection_to_simkl(sync_plex, headers)
+            sync_plex_collection_to_simkl(sync_plex, headers)
         except Exception as exc:
             logger.error("Collection sync failed: %s", exc)
 
     if SYNC_COLLECTION and COLLECTION_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
-        if active_provider == "trakt":
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            collection_changed = (
-                _trakt_cat_changed(trakt_activities, prev_trakt_activities, "movies", "collected_at")
-                or _trakt_cat_changed(trakt_activities, prev_trakt_activities, "episodes", "collected_at")
-                or _trakt_cat_changed(trakt_activities, prev_trakt_activities, "shows", "collected_at")
-            )
-            if not collection_changed:
-                logger.info("Skipping Trakt collection import (delta): unchanged since last sync")
-            else:
-                try:
-                    import_trakt_collection(sync_plex, headers)
-                except Exception as exc:
-                    logger.error("Collection import (Trakt -> Plex) failed: %s", exc)
-        elif active_provider == "simkl":
-            logger.warning(
-                "Simkl does not expose collection or custom-list imports through its public API."
-            )
+        logger.warning(
+            "Simkl does not expose collection or custom-list imports through its public API."
+        )
 
-    if SYNC_LIKED_LISTS and active_provider == "trakt":
-        if stop_event.is_set():
-            logger.info("Sync cancelled")
-            return
-        try:
-            if LISTS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
-                logger.info("Starting liked lists sync (Trakt -> Plex)...")
-                sync_liked_lists(sync_plex, headers)
-                logger.info("Liked lists sync (Trakt -> Plex) completed.")
-                logger.info("Starting personal lists sync (Trakt -> Plex)...")
-                sync_personal_lists_to_plex(sync_plex, headers)
-                logger.info("Personal lists sync (Trakt -> Plex) completed.")
-            if LISTS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
-                logger.info("Starting collections sync (Plex -> Trakt)...")
-                sync_collections_to_trakt(sync_plex, headers)
-                logger.info("Collections sync (Plex -> Trakt) completed.")
-        except TraktAccountLimitError as exc:
-            logger.error("Liked-lists sync skipped: %s", exc)
-        except Exception as exc:
-            logger.error("Liked-lists sync failed: %s", exc)
-    elif SYNC_LIKED_LISTS and active_provider == "simkl":
+    if SYNC_LIKED_LISTS:
         logger.warning("Liked lists sync with Simkl is not yet supported.")
 
-    # Playback progress ("continue watching"). Plex -> service saves resume
-    # points on the service; service -> Plex writes resume points back into Plex
+    # Playback progress ("continue watching"). Plex -> Simkl saves resume
+    # points on Simkl; Simkl -> Plex writes resume points back into Plex
     # and is limited to the owner account (managed users can't be updated here).
     if SYNC_PLAYBACK:
         if stop_event.is_set():
@@ -2304,184 +1528,34 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
             return
         is_owner = selected_user.get("is_owner", False)
         try:
-            if active_provider == "trakt":
-                sync_playback_plex_to_trakt(sync_plex, headers)
-                if is_owner:
-                    sync_playback_trakt_to_plex(sync_plex, headers)
-            elif active_provider == "simkl":
-                sync_plex_playback_to_simkl(sync_plex, headers)
-                if is_owner:
-                    sync_playback_simkl_to_plex(sync_plex, headers)
+            sync_plex_playback_to_simkl(sync_plex, headers)
+            if is_owner:
+                sync_playback_simkl_to_plex(sync_plex, headers)
         except Exception as exc:  # noqa: BLE001
             logger.error("Playback sync failed: %s", exc)
 
-    # Discovery collections: recommendations + trending/popular/anticipated
-    # materialized as dynamic Plex collections. Owner-only (server-level
-    # collections) and fully isolated so a failure never aborts the sync.
+    # Discovery collections: trending materialized as a dynamic Plex
+    # collection. Owner-only (server-level collections) and fully isolated so
+    # a failure never aborts the sync.
     if SYNC_RECOMMENDATIONS and selected_user.get("is_owner", False):
         if stop_event.is_set():
             logger.info("Sync cancelled")
             return
         try:
-            if active_provider == "trakt":
-                sync_trakt_recommendations_to_plex(sync_plex, headers)
-                for list_type in ("trending", "popular", "anticipated"):
-                    sync_trakt_discovery_to_plex(sync_plex, headers, list_type)
-            elif active_provider == "simkl":
-                sync_simkl_trending_to_plex(sync_plex)
+            sync_simkl_trending_to_plex(sync_plex)
         except Exception as exc:  # noqa: BLE001
             logger.error("Discovery collections sync failed: %s", exc)
 
-    if SYNC_WATCHED and not defer_save:
+    if SYNC_WATCHED:
         save_last_plex_sync(datetime.utcnow().isoformat() + "Z")
 
     # Persist the activity snapshot so the next run can skip unchanged
     # categories. Only stored after a full pass so a partial/aborted sync does
     # not suppress a later pull.
-    if trakt_activities is not None:
-        save_trakt_activities(trakt_activities)
     if simkl_activities is not None:
         update_saved_activities(simkl_activities)
 
     logger.info("Sync finished.")
-
-
-def fetch_trakt_history_full(headers) -> list:
-    """Return full watch history from Trakt."""
-    all_items = []
-    page = 1
-    while True:
-        resp = trakt_request(
-            "GET",
-            "/sync/history",
-            headers,
-            params={"page": page, "limit": 100},
-        )
-        data = resp.json()
-        if not data:
-            break
-        all_items.extend(data)
-        page += 1
-    return all_items
-
-
-def fetch_trakt_ratings(headers) -> list:
-    """Return all ratings from Trakt."""
-    all_items = []
-    page = 1
-    while True:
-        resp = trakt_request(
-            "GET",
-            "/sync/ratings",
-            headers,
-            params={"page": page, "limit": 100},
-        )
-        data = resp.json()
-        if not data:
-            break
-        all_items.extend(data)
-        page += 1
-    return all_items
-
-
-def fetch_trakt_watchlist(headers) -> dict:
-    """Return movies and shows from the Trakt watchlist."""
-    movies = trakt_request("GET", "/sync/watchlist/movies", headers).json()
-    shows = trakt_request("GET", "/sync/watchlist/shows", headers).json()
-    return {"movies": movies, "shows": shows}
-
-
-def restore_backup(headers, data: dict) -> None:
-    """Restore Trakt data from backup dict."""
-    history = data.get("history", [])
-    movies = []
-    episodes = []
-    for item in history:
-        if item.get("type") == "movie":
-            m = item.get("movie", {})
-            ids = m.get("ids", {})
-            if ids:
-                obj = {"ids": ids}
-                if item.get("watched_at"):
-                    obj["watched_at"] = item["watched_at"]
-                if m.get("title"):
-                    obj["title"] = m.get("title")
-                if m.get("year"):
-                    obj["year"] = m.get("year")
-                movies.append(obj)
-        elif item.get("type") == "episode":
-            ep = item.get("episode", {})
-            ids = ep.get("ids", {})
-            if ids:
-                obj = {
-                    "ids": ids,
-                    "season": ep.get("season"),
-                    "number": ep.get("number"),
-                }
-                if item.get("watched_at"):
-                    obj["watched_at"] = item["watched_at"]
-                show = item.get("show", {})
-                if show.get("ids"):
-                    obj["show"] = {"ids": show.get("ids")}
-                episodes.append(obj)
-    payload = {}
-    if movies:
-        payload["movies"] = movies
-    if episodes:
-        payload["episodes"] = episodes
-    if payload:
-        trakt_request("POST", "/sync/history", headers, json=payload)
-
-    ratings = data.get("ratings", [])
-    r_movies, r_shows, r_episodes, r_seasons = [], [], [], []
-    for item in ratings:
-        typ = item.get("type")
-        ids = item.get(typ, {}).get("ids", {}) if typ else {}
-        if not ids:
-            continue
-        obj = {"ids": ids, "rating": item.get("rating")}
-        if item.get("rated_at"):
-            obj["rated_at"] = item["rated_at"]
-        if typ == "movie":
-            r_movies.append(obj)
-        elif typ == "show":
-            r_shows.append(obj)
-        elif typ == "season":
-            r_seasons.append(obj)
-        elif typ == "episode":
-            r_episodes.append(obj)
-    payload = {}
-    if r_movies:
-        payload["movies"] = r_movies
-    if r_shows:
-        payload["shows"] = r_shows
-    if r_seasons:
-        payload["seasons"] = r_seasons
-    if r_episodes:
-        payload["episodes"] = r_episodes
-    if payload:
-        trakt_request("POST", "/sync/ratings", headers, json=payload)
-
-    watchlist = data.get("watchlist", {})
-    wl_movies = []
-    for it in watchlist.get("movies", []):
-        m = it.get("movie", {})
-        ids = m.get("ids", {})
-        if ids:
-            wl_movies.append({"ids": ids})
-    wl_shows = []
-    for it in watchlist.get("shows", []):
-        s = it.get("show", {}) if "show" in it else it.get("movie", {})
-        ids = s.get("ids", {})
-        if ids:
-            wl_shows.append({"ids": ids})
-    payload = {}
-    if wl_movies:
-        payload["movies"] = wl_movies
-    if wl_shows:
-        payload["shows"] = wl_shows
-    if payload:
-        trakt_request("POST", "/sync/watchlist", headers, json=payload)
 
 
 # --------------------------------------------------------------------------- #
@@ -2630,7 +1704,7 @@ def ack_password_notice():
 @app.route("/api/disconnect_service", methods=["POST"])
 @login_required
 def disconnect_service():
-    """Disconnect from a specific service (plex, trakt, simkl) and wipe its tokens."""
+    """Disconnect from a specific service (plex, simkl) and wipe its tokens."""
     data = request.get_json(silent=True) or {}
     service = data.get("service", "").lower()
 
@@ -2658,23 +1732,6 @@ def disconnect_service():
         logger.info("Disconnected from Plex and wiped all Plex tokens")
         return jsonify({"success": True, "message": "Disconnected from Plex."})
 
-    elif service == "trakt":
-        # Clear Trakt tokens from auth file
-        auth = load_auth()
-        auth.pop("trakt", None)
-        save_auth(auth)
-        # Clear env vars
-        os.environ.pop("TRAKT_ACCESS_TOKEN", None)
-        os.environ.pop("TRAKT_REFRESH_TOKEN", None)
-        os.environ.pop("TRAKT_EXPIRES_AT", None)
-        # Reset provider if it was trakt; in dual mode fall back to Simkl.
-        if SYNC_PROVIDER == "trakt":
-            save_provider("none")
-        elif SYNC_PROVIDER == "both":
-            save_provider("simkl")
-        logger.info("Disconnected from Trakt and wiped all Trakt tokens")
-        return jsonify({"success": True, "message": "Disconnected from Trakt."})
-
     elif service == "simkl":
         # Clear Simkl tokens from auth file
         auth = load_auth()
@@ -2682,11 +1739,8 @@ def disconnect_service():
         save_auth(auth)
         # Clear env vars
         os.environ.pop("SIMKL_ACCESS_TOKEN", None)
-        # Reset provider if it was simkl; in dual mode fall back to Trakt.
         if SYNC_PROVIDER == "simkl":
             save_provider("none")
-        elif SYNC_PROVIDER == "both":
-            save_provider("trakt")
         logger.info("Disconnected from Simkl and wiped all Simkl tokens")
         return jsonify({"success": True, "message": "Disconnected from Simkl."})
 
@@ -2703,8 +1757,7 @@ def wipe_all_data():
         save_auth(auth_data)
 
         # Clear env vars for all services
-        for var in ["PLEX_TOKEN", "PLEX_BASE_URL", "TRAKT_ACCESS_TOKEN",
-                     "TRAKT_REFRESH_TOKEN", "TRAKT_EXPIRES_AT", "SIMKL_ACCESS_TOKEN"]:
+        for var in ["PLEX_TOKEN", "PLEX_BASE_URL", "SIMKL_ACCESS_TOKEN"]:
             os.environ.pop(var, None)
 
         # Clear session credentials
@@ -2753,11 +1806,10 @@ def get_redirect_uris():
     load_settings()
     # Build the default URI for each service using the current request context
     defaults = {
-        "trakt": request.url_root.rstrip("/") + "/oauth/trakt",
         "simkl": request.url_root.rstrip("/") + "/oauth/simkl",
     }
     result = {}
-    for svc in ("trakt", "simkl"):
+    for svc in ("simkl",):
         saved = list(REDIRECT_URIS.get(svc, {}).get("saved", []))
         active = REDIRECT_URIS.get(svc, {}).get("active", "")
         # Ensure the default URI is always present in the list
@@ -2776,7 +1828,7 @@ def get_redirect_uris():
 def save_redirect_uris_api():
     """Save a new redirect URI or set the active one for a service.
 
-    Body JSON: { "service": "trakt"|"simkl", "action": "add"|"remove"|"set_active", "uri": "..." }
+    Body JSON: { "service": "simkl", "action": "add"|"remove"|"set_active", "uri": "..." }
     """
     global REDIRECT_URIS
     data = request.get_json(silent=True) or {}
@@ -2784,8 +1836,8 @@ def save_redirect_uris_api():
     action = data.get("action", "")
     uri = (data.get("uri") or "").strip()
 
-    if service not in ("trakt", "simkl"):
-        return jsonify({"success": False, "error": "Invalid service. Use 'trakt' or 'simkl'."}), 400
+    if service != "simkl":
+        return jsonify({"success": False, "error": "Invalid service. Use 'simkl'."}), 400
     if not uri:
         return jsonify({"success": False, "error": "URI is required."}), 400
 
@@ -2831,7 +1883,6 @@ def index():
     global SYNC_INTERVAL_MINUTES, SYNC_COLLECTION, SYNC_RATINGS, SYNC_WATCHED, SYNC_LIKED_LISTS, SYNC_WATCHLISTS, SYNC_PLAYBACK, SYNC_RECOMMENDATIONS, LIVE_SYNC
     global HISTORY_SYNC_DIRECTION, LISTS_SYNC_DIRECTION, WATCHLISTS_SYNC_DIRECTION, RATINGS_SYNC_DIRECTION, COLLECTION_SYNC_DIRECTION
 
-    load_trakt_tokens()
     load_simkl_tokens()
     load_provider()
     load_settings()
@@ -2916,7 +1967,7 @@ def index():
     display_live_sync = LIVE_SYNC
 
     if SYNC_PROVIDER == "simkl":
-        # Liked/custom lists remain Trakt-only. Collection adds missing Plex
+        # Liked/custom lists are not supported by Simkl. Collection adds missing Plex
         # library titles to Simkl Plan to Watch without changing existing ones.
         display_liked_lists = False
 
@@ -2955,7 +2006,6 @@ def sync_once():
     global SYNC_INTERVAL_MINUTES, SYNC_COLLECTION, SYNC_RATINGS, SYNC_WATCHED, SYNC_LIKED_LISTS, SYNC_WATCHLISTS, SYNC_PLAYBACK, SYNC_RECOMMENDATIONS, LIVE_SYNC
     global HISTORY_SYNC_DIRECTION, LISTS_SYNC_DIRECTION, WATCHLISTS_SYNC_DIRECTION, RATINGS_SYNC_DIRECTION, COLLECTION_SYNC_DIRECTION
 
-    load_trakt_tokens()
     load_simkl_tokens()
     load_provider()
     load_settings()
@@ -3033,23 +2083,14 @@ def oauth_index():
 def oauth_callback(service: str):
     """Handle OAuth callback: auto-exchange code for tokens when possible."""
     service = service.lower()
-    if service not in {"trakt", "simkl"}:
+    if service != "simkl":
         return redirect(url_for("oauth_index"))
     code = request.args.get("code", "")
 
     # Auto-exchange the code for tokens immediately
     if code:
         logger.info("Received OAuth callback for %s with authorization code", service)
-        if service == "trakt":
-            result = exchange_code_for_tokens(code)
-            if result:
-                if SYNC_PROVIDER == "none":
-                    save_provider("trakt")
-                logger.info("Trakt authorization completed successfully via OAuth callback")
-                return redirect(url_for("config_page"))
-            else:
-                logger.warning("Auto-exchange failed for Trakt, showing code for manual entry")
-        elif service == "simkl":
+        if service == "simkl":
             result = exchange_code_for_simkl_tokens(code)
             if result:
                 if SYNC_PROVIDER == "none":
@@ -3066,13 +2107,6 @@ def oauth_callback(service: str):
     )
 
 
-@app.route("/trakt")
-@login_required
-def trakt_callback():
-    code = request.args.get("code", "")
-    return redirect(url_for("oauth_callback", service="trakt", code=code))
-
-
 @app.route("/simkl")
 @login_required
 def simkl_callback():
@@ -3083,25 +2117,22 @@ def simkl_callback():
 @app.route("/config", methods=["GET", "POST"])
 @login_required
 def config_page():
-    """Display configuration status for Trakt and Simkl."""
-    load_trakt_tokens()
+    """Display configuration status for Simkl."""
     load_simkl_tokens()
     load_provider()
     load_settings()
     if request.method == "POST":
         provider = request.form.get("provider", "none")
-        if provider not in ("none", "trakt", "simkl", "both"):
+        if provider not in ("none", "simkl"):
             provider = "none"
         save_provider(provider)
         if provider == "none":
             stop_scheduler()
         # Removed automatic scheduler start - only manual start from sync tab
         return redirect(url_for("config_page"))
-    trakt_configured = bool(os.environ.get("TRAKT_ACCESS_TOKEN"))
     simkl_configured = bool(os.environ.get("SIMKL_ACCESS_TOKEN"))
     return render_template(
         "config.html",
-        trakt_configured=trakt_configured,
         simkl_configured=simkl_configured,
         provider=SYNC_PROVIDER,
     )
@@ -3114,7 +2145,6 @@ def settings_page():
     load_settings()
     return render_template(
         "settings.html",
-        trakt_redirect_uri=get_trakt_redirect_uri(),
         simkl_redirect_uri=get_simkl_redirect_uri(),
         min_password_length=MIN_PASSWORD_LENGTH,
     )
@@ -3123,29 +2153,18 @@ def settings_page():
 @app.route("/authorize/<service>", methods=["GET", "POST"])
 @login_required
 def authorize_service(service: str):
-    """Handle authorization for Trakt or Simkl."""
+    """Handle authorization for Simkl."""
     service = service.lower()
     prefill = request.args.get("code", "").strip()
     if request.method == "POST":
         code = request.form.get("code", "").strip()
-        if service == "trakt" and code and exchange_code_for_tokens(code):
-            if SYNC_PROVIDER == "none":
-                save_provider("trakt")
-            # Removed automatic scheduler start - only manual start from sync tab
-            return redirect(url_for("config_page"))
         if service == "simkl" and code and exchange_code_for_simkl_tokens(code):
             if SYNC_PROVIDER == "none":
                 save_provider("simkl")
             # Removed automatic scheduler start - only manual start from sync tab
             return redirect(url_for("config_page"))
 
-    if service == "trakt":
-        auth_url = (
-            "https://trakt.tv/oauth/authorize"
-            f"?response_type=code&client_id={os.environ.get('TRAKT_CLIENT_ID')}"
-            f"&redirect_uri={get_trakt_redirect_uri()}"
-        )
-    elif service == "simkl":
+    if service == "simkl":
         auth_url = (
             "https://simkl.com/oauth/authorize"
             f"?response_type=code&client_id={os.environ.get('SIMKL_CLIENT_ID')}"
@@ -3167,18 +2186,7 @@ def authorize_service(service: str):
 def clear_service(service: str):
     """Remove stored tokens for the given service."""
     service = service.lower()
-    if service == "trakt":
-        os.environ.pop("TRAKT_ACCESS_TOKEN", None)
-        os.environ.pop("TRAKT_REFRESH_TOKEN", None)
-        auth = load_auth()
-        auth.pop("trakt", None)
-        save_auth(auth)
-        logger.info("Removed Trakt tokens")
-        if SYNC_PROVIDER == "trakt":
-            save_provider("none")
-        elif SYNC_PROVIDER == "both":
-            save_provider("simkl")
-    elif service == "simkl":
+    if service == "simkl":
         os.environ.pop("SIMKL_ACCESS_TOKEN", None)
         auth = load_auth()
         auth.pop("simkl", None)
@@ -3186,8 +2194,6 @@ def clear_service(service: str):
         logger.info("Removed Simkl token")
         if SYNC_PROVIDER == "simkl":
             save_provider("none")
-        elif SYNC_PROVIDER == "both":
-            save_provider("trakt")
     else:
         return jsonify({"success": False, "error": "Unknown service"})
     return redirect(url_for("config_page"))
@@ -3269,162 +2275,6 @@ def api_logs():
     return resp
 
 
-@app.route("/backup")
-@login_required
-def backup_page():
-    message = request.args.get("message")
-    mtype = request.args.get("mtype", "success") if message else None
-    return render_template("backup.html", message=message, mtype=mtype)
-
-
-@app.route("/backup/download")
-@login_required
-def download_backup():
-    load_trakt_tokens()
-    trakt_token = os.environ.get("TRAKT_ACCESS_TOKEN")
-    trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
-    if not trakt_token or not trakt_client_id:
-        return redirect(
-            url_for("backup_page", message="Missing Trakt credentials", mtype="error")
-        )
-    headers = {
-        "Authorization": f"Bearer {trakt_token}",
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-        "trakt-api-version": "2",
-        "trakt-api-key": trakt_client_id,
-    }
-    data = {
-        "history": fetch_trakt_history_full(headers),
-        "ratings": fetch_trakt_ratings(headers),
-        "watchlist": fetch_trakt_watchlist(headers),
-    }
-    tmp_path = "trakt_backup.json"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    return send_file(tmp_path, as_attachment=True, download_name="trakt_backup.json")
-
-
-@app.route("/backup/restore", methods=["POST"])
-@login_required
-def restore_backup_route():
-    load_trakt_tokens()
-    trakt_token = os.environ.get("TRAKT_ACCESS_TOKEN")
-    trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
-    if not trakt_token or not trakt_client_id:
-        return redirect(
-            url_for("backup_page", message="Missing Trakt credentials", mtype="error")
-        )
-    headers = {
-        "Authorization": f"Bearer {trakt_token}",
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-        "trakt-api-version": "2",
-        "trakt-api-key": trakt_client_id,
-    }
-    file = request.files.get("backup")
-    if not file:
-        return redirect(
-            url_for("backup_page", message="No file uploaded", mtype="error")
-        )
-    try:
-        data = json.load(file)
-    except Exception:
-        return redirect(url_for("backup_page", message="Invalid JSON", mtype="error"))
-    try:
-        restore_backup(headers, data)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Failed to restore backup: %s", exc)
-        return redirect(url_for("backup_page", message="Restore failed", mtype="error"))
-    return redirect(url_for("backup_page", message="Backup restored", mtype="success"))
-
-
-@app.route("/migration", methods=["GET", "POST"])
-@app.route("/service_sync", methods=["GET", "POST"])
-@login_required
-def migration_page():
-    """Synchronize history between Trakt and Simkl."""
-    load_trakt_tokens()
-    load_simkl_tokens()
-
-    message = None
-    mtype = "success"
-
-    if request.method == "POST":
-        direction = request.form.get("direction")
-
-        trakt_token = os.environ.get("TRAKT_ACCESS_TOKEN")
-        trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
-        simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
-
-        if direction == "trakt_to_simkl":
-            if not (trakt_token and trakt_client_id and simkl_token and simkl_client_id):
-                message = "Missing Trakt or Simkl credentials"
-                mtype = "error"
-            else:
-                trakt_headers = {
-                    "Authorization": f"Bearer {trakt_token}",
-                    "Content-Type": "application/json",
-                    "User-Agent": USER_AGENT,
-                    "trakt-api-version": "2",
-                    "trakt-api-key": trakt_client_id,
-                }
-                simkl_headers = {
-                    "Authorization": f"Bearer {simkl_token}",
-                    "Content-Type": "application/json",
-                    "User-Agent": USER_AGENT,
-                    "simkl-api-key": simkl_client_id,
-                }
-
-                from migration_utils import trakt_to_simkl
-
-                def run_trakt_to_simkl() -> None:
-                    try:
-                        trakt_to_simkl(trakt_headers, simkl_headers)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error("Service sync failed: %s", exc)
-
-                Thread(target=run_trakt_to_simkl).start()
-                message = "Migration started"
-
-        elif direction == "simkl_to_trakt":
-            if not (trakt_token and trakt_client_id and simkl_token and simkl_client_id):
-                message = "Missing Trakt or Simkl credentials"
-                mtype = "error"
-            else:
-                trakt_headers = {
-                    "Authorization": f"Bearer {trakt_token}",
-                    "Content-Type": "application/json",
-                    "User-Agent": USER_AGENT,
-                    "trakt-api-version": "2",
-                    "trakt-api-key": trakt_client_id,
-                }
-                simkl_headers = {
-                    "Authorization": f"Bearer {simkl_token}",
-                    "Content-Type": "application/json",
-                    "User-Agent": USER_AGENT,
-                    "simkl-api-key": simkl_client_id,
-                }
-
-                from migration_utils import simkl_to_trakt
-
-                def run_simkl_to_trakt() -> None:
-                    try:
-                        simkl_to_trakt(simkl_headers, trakt_headers)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error("Service sync failed: %s", exc)
-
-                Thread(target=run_simkl_to_trakt).start()
-                message = "Migration started"
-
-        else:
-            message = "Invalid sync direction"
-            mtype = "error"
-
-    return render_template("migration.html", message=message, mtype=mtype)
-
-
 @app.route("/webhook", methods=["POST"])
 def plex_webhook():
     """Handle Plex webhook events for live synchronization."""
@@ -3441,7 +2291,7 @@ def plex_webhook():
         # Trigger a one-off sync immediately
         stop_event.clear()
 
-        if SYNC_PROVIDER in ("simkl", "both"):
+        if SYNC_PROVIDER == "simkl":
             client_id = os.environ.get("SIMKL_CLIENT_ID")
             token = os.environ.get("SIMKL_ACCESS_TOKEN")
             if client_id and token:
@@ -3942,7 +2792,7 @@ def api_get_user_history():
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    """Log out from PlexyTrack session only. Does NOT disconnect from Plex/Trakt/Simkl."""
+    """Log out from PlexyTrack session only. Does NOT disconnect from Plex/Simkl."""
     session.pop("authenticated", None)
     session.pop("auth_user", None)
     return jsonify({"success": True, "message": "Successfully logged out", "redirect": "/login"})
@@ -3976,18 +2826,15 @@ def test_connections() -> bool:
 
     plex_baseurl = normalize_baseurl(plex_baseurl)
 
-    trakt_token = os.environ.get("TRAKT_ACCESS_TOKEN")
-    trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
-    trakt_enabled = SYNC_PROVIDER in ("trakt", "both") and bool(trakt_token and trakt_client_id)
     simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
     simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
-    simkl_enabled = SYNC_PROVIDER in ("simkl", "both") and bool(simkl_token and simkl_client_id)
+    simkl_enabled = SYNC_PROVIDER == "simkl" and bool(simkl_token and simkl_client_id)
 
     # Require token and base URL for Plex connection
     if not plex_token or not plex_baseurl:
         logger.error("Missing Plex authentication. Provide a token via the web interface or PLEX_TOKEN along with PLEX_BASEURL.")
         return False
-    if not trakt_enabled and not simkl_enabled:
+    if not simkl_enabled:
         logger.error("Missing environment variables for selected provider.")
         return False
 
@@ -4006,21 +2853,6 @@ def test_connections() -> bool:
         _plex_connection_ok = False
         return False
 
-    if trakt_enabled:
-        headers = {
-            "Authorization": f"Bearer {trakt_token}",
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-            "trakt-api-version": "2",
-            "trakt-api-key": trakt_client_id,
-        }
-        try:
-            trakt_request("GET", "/users/settings", headers)
-            logger.info("Successfully connected to Trakt.")
-        except Exception as exc:
-            logger.error("Failed to connect to Trakt: %s", exc)
-            return False
-
     if simkl_enabled:
         headers = {
             "Authorization": f"Bearer {simkl_token}",
@@ -4034,7 +2866,6 @@ def test_connections() -> bool:
         except Exception as exc:
             logger.error("Failed to connect to Simkl: %s", exc)
             return False
-
 
     return True
 
@@ -4428,7 +3259,6 @@ def mark_as_watched_for_user(
         return False
 
 
-
 @app.route("/api/select_user", methods=["POST"])
 @login_required
 def select_user():
@@ -4560,7 +3390,6 @@ def startup_init() -> None:
     verify_volume(STATE_DIR, "state")
     state_data = load_state()
     ensure_default_credentials()
-    load_trakt_tokens()
     load_simkl_tokens()
     load_plex_token()
     load_provider()
