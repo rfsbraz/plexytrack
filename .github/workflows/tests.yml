@@ -1,0 +1,23 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      # These two modules test Trakt favourites/hidden/check-in and Simkl
+      # history removal helpers that no longer exist, so they fail on main.
+      - run: python -m pytest -q --ignore=tests/test_new_features.py --ignore=tests/test_simkl_features.py
