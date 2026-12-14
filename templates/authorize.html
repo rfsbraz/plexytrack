@@ -48,6 +48,10 @@
           </h2>
           <p class="description">Authorize PlexyTrack to access your {{ service }} account.</p>
 
+          {% if error %}
+          <div class="status-message error">{{ error }}</div>
+          {% endif %}
+          {% if auth_url %}
           <div class="auth-steps">
             <p>1. Click the link below to go to the {{ service }} authorization page:</p>
             <a href="{{ auth_url }}" target="_blank" class="button primary auth-link">
@@ -67,6 +71,7 @@
               Submit Code
             </button>
           </form>
+          {% endif %}
         </section>
       </main>
 

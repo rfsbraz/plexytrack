@@ -105,6 +105,7 @@ from trakt_utils import (
     sync_trakt_recommendations_to_plex,
     sync_trakt_discovery_to_plex,
 )
+import simkl_auth
 from simkl_utils import (
     simkl_request,
     simkl_search_ids,
@@ -1189,7 +1190,72 @@ def save_plex_token(token: str, baseurl: str = "") -> None:
     logger.info("Saved Plex token to %s", AUTH_FILE)
 
 
+_simkl_refresh_lock = threading.Lock()
+_simkl_refresh_state = {"last_attempt": 0.0}
+# Wait this long before retrying a failed refresh so a bad secret does not
+# turn every page load into a request to Simkl.
+SIMKL_REFRESH_RETRY_SECONDS = 300
+
+
+def _stored_simkl_tokens() -> dict:
+    return load_auth().get("simkl") or {}
+
+
+def get_simkl_client_id() -> Optional[str]:
+    """Return the client id to send to Simkl.
+
+    A Simkl token only works with the app that issued it, so a stored V2 token
+    carries its own client id. V1 tokens use SIMKL_CLIENT_ID as before.
+    """
+    tokens = _stored_simkl_tokens()
+    if tokens.get("auth_version") == 2 and tokens.get("client_id"):
+        return tokens["client_id"]
+    return os.environ.get("SIMKL_CLIENT_ID")
+
+
+def _simkl_refresh_due(tokens: dict) -> bool:
+    expires_at = tokens.get("expires_at")
+    return bool(
+        tokens.get("auth_version") == 2
+        and tokens.get("refresh_token")
+        and expires_at
+        and int(expires_at) - time.time() < simkl_auth.REFRESH_MARGIN_SECONDS
+    )
+
+
+def refresh_simkl_token_if_due() -> bool:
+    """Refresh a V2 access token that is close to expiring. V1 tokens never expire."""
+    if not _simkl_refresh_due(_stored_simkl_tokens()):
+        return False
+    with _simkl_refresh_lock:
+        # Another thread may have refreshed while this one waited.
+        tokens = _stored_simkl_tokens()
+        if not _simkl_refresh_due(tokens):
+            return False
+        now = time.time()
+        if now - _simkl_refresh_state["last_attempt"] < SIMKL_REFRESH_RETRY_SECONDS:
+            return False
+        _simkl_refresh_state["last_attempt"] = now
+        try:
+            data = simkl_auth.refresh_tokens(
+                tokens["refresh_token"], tokens.get("client_id"), USER_AGENT
+            )
+        except simkl_auth.SimklAuthError as exc:
+            logger.error("Failed to refresh Simkl token: %s", exc)
+            return False
+        save_simkl_token(
+            data["access_token"],
+            data.get("refresh_token") or tokens["refresh_token"],
+            data.get("expires_in"),
+            auth_version=2,
+            client_id=tokens.get("client_id"),
+        )
+        logger.info("Simkl access token refreshed")
+        return True
+
+
 def load_simkl_tokens() -> bool:
+    refresh_simkl_token_if_due()
     auth = load_auth()
     tokens = auth.get("simkl")
     if tokens:
@@ -1204,18 +1270,62 @@ def save_simkl_token(
     access_token: str,
     refresh_token: Optional[str] = None,
     expires_in: Optional[int] = None,
+    *,
+    auth_version: int = 1,
+    client_id: Optional[str] = None,
 ) -> None:
     auth = load_auth()
-    auth["simkl"] = {
+    entry = {
         "access_token": access_token,
         "refresh_token": refresh_token,
         "expires_at": int(time.time()) + int(expires_in) if expires_in else None,
     }
+    if auth_version == 2:
+        entry["auth_version"] = 2
+        entry["client_id"] = client_id
+    auth["simkl"] = entry
     save_auth(auth)
+    os.environ["SIMKL_ACCESS_TOKEN"] = access_token
     logger.info("Saved Simkl token to %s", AUTH_FILE)
 
 
+def check_simkl_oauth_state(state: str) -> None:
+    """Raise SimklAuthError unless `state` matches the sign-in this session started."""
+    simkl_auth.require_v2_credentials()
+    expected = (session.get("simkl_oauth") or {}).get("state", "")
+    if not state or not expected or not hmac.compare_digest(state, expected):
+        raise simkl_auth.SimklAuthError(
+            "The Simkl sign-in state did not match. Start the connection again from the Tracker Login page."
+        )
+
+
+def _exchange_code_for_simkl_v2(code: str) -> dict:
+    flow = session.pop("simkl_oauth", None) or {}
+    verifier = flow.get("verifier")
+    if not verifier:
+        raise simkl_auth.SimklAuthError(
+            "The Simkl sign-in was not started from this session. Start again from the Tracker Login page."
+        )
+    data = simkl_auth.exchange_code(code, get_simkl_redirect_uri(), verifier, USER_AGENT)
+    save_simkl_token(
+        data["access_token"],
+        data.get("refresh_token"),
+        data.get("expires_in"),
+        auth_version=2,
+        client_id=simkl_auth.v2_client_id(),
+    )
+    logger.info("Simkl token obtained via authorization code (AUTH V2)")
+    return data
+
+
 def exchange_code_for_simkl_tokens(code: str) -> Optional[dict]:
+    """Exchange an authorization code. Uses AUTH V2 when SIMKL_V2_CLIENT_ID is set, else V1.
+
+    V2 failures raise SimklAuthError with a message that is safe to show.
+    """
+    if simkl_auth.v2_enabled():
+        return _exchange_code_for_simkl_v2(code)
+
     client_id = os.environ.get("SIMKL_CLIENT_ID")
     client_secret = os.environ.get("SIMKL_CLIENT_SECRET")
     if not all([code, client_id, client_secret]):
@@ -1465,7 +1575,7 @@ def sync_watchlists_only(
             return
         logger.debug("Setting up Simkl headers...")
         simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
+        simkl_client_id = get_simkl_client_id()
         if not (simkl_token and simkl_client_id):
             logger.error("Simkl is not configured. Skipping Simkl watchlist sync.")
         else:
@@ -1481,7 +1591,7 @@ def mirror_trakt_watchlist_to_simkl(headers) -> None:
     """Mirror current Trakt watchlist items into Simkl plan-to-watch list."""
     try:
         simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
+        simkl_client_id = get_simkl_client_id()
         if not (simkl_token and simkl_client_id):
             return
 
@@ -1572,7 +1682,7 @@ def _provider_headers(provider):
         }
     if provider == "simkl":
         token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        client = os.environ.get("SIMKL_CLIENT_ID")
+        client = get_simkl_client_id()
         if not (token and client):
             return None
         return {
@@ -1765,7 +1875,7 @@ def _sync_inner(provider=None, shared_last_sync=None, defer_save=False):
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {os.environ.get('SIMKL_ACCESS_TOKEN')}",
-            "simkl-api-key": os.environ["SIMKL_CLIENT_ID"],
+            "simkl-api-key": get_simkl_client_id(),
         }
 
     # --- Delta sync (incremental) ----------------------------------------- #
@@ -3036,6 +3146,7 @@ def oauth_callback(service: str):
     if service not in {"trakt", "simkl"}:
         return redirect(url_for("oauth_index"))
     code = request.args.get("code", "")
+    error = None
 
     # Auto-exchange the code for tokens immediately
     if code:
@@ -3050,7 +3161,13 @@ def oauth_callback(service: str):
             else:
                 logger.warning("Auto-exchange failed for Trakt, showing code for manual entry")
         elif service == "simkl":
-            result = exchange_code_for_simkl_tokens(code)
+            try:
+                if simkl_auth.v2_enabled():
+                    check_simkl_oauth_state(request.args.get("state", ""))
+                result = exchange_code_for_simkl_tokens(code)
+            except simkl_auth.SimklAuthError as exc:
+                logger.error("Simkl authorization failed: %s", exc)
+                result, error = None, str(exc)
             if result:
                 if SYNC_PROVIDER == "none":
                     save_provider("simkl")
@@ -3063,6 +3180,7 @@ def oauth_callback(service: str):
         "oauth.html",
         service=service.capitalize(),
         code=code,
+        error=error,
     )
 
 
@@ -3126,6 +3244,7 @@ def authorize_service(service: str):
     """Handle authorization for Trakt or Simkl."""
     service = service.lower()
     prefill = request.args.get("code", "").strip()
+    error = None
     if request.method == "POST":
         code = request.form.get("code", "").strip()
         if service == "trakt" and code and exchange_code_for_tokens(code):
@@ -3133,11 +3252,17 @@ def authorize_service(service: str):
                 save_provider("trakt")
             # Removed automatic scheduler start - only manual start from sync tab
             return redirect(url_for("config_page"))
-        if service == "simkl" and code and exchange_code_for_simkl_tokens(code):
-            if SYNC_PROVIDER == "none":
-                save_provider("simkl")
-            # Removed automatic scheduler start - only manual start from sync tab
-            return redirect(url_for("config_page"))
+        if service == "simkl" and code:
+            try:
+                connected = exchange_code_for_simkl_tokens(code)
+            except simkl_auth.SimklAuthError as exc:
+                logger.error("Simkl authorization failed: %s", exc)
+                connected, error = None, str(exc)
+            if connected:
+                if SYNC_PROVIDER == "none":
+                    save_provider("simkl")
+                # Removed automatic scheduler start - only manual start from sync tab
+                return redirect(url_for("config_page"))
 
     if service == "trakt":
         auth_url = (
@@ -3146,11 +3271,25 @@ def authorize_service(service: str):
             f"&redirect_uri={get_trakt_redirect_uri()}"
         )
     elif service == "simkl":
-        auth_url = (
-            "https://simkl.com/oauth/authorize"
-            f"?response_type=code&client_id={os.environ.get('SIMKL_CLIENT_ID')}"
-            f"&redirect_uri={get_simkl_redirect_uri()}"
-        )
+        auth_url = ""
+        if simkl_auth.v2_enabled():
+            try:
+                client_id, _secret = simkl_auth.require_v2_credentials()
+            except simkl_auth.SimklAuthError as exc:
+                error = str(exc)
+            else:
+                verifier, challenge = simkl_auth.new_pkce_pair()
+                state = secrets.token_urlsafe(24)
+                session["simkl_oauth"] = {"state": state, "verifier": verifier}
+                auth_url = simkl_auth.build_authorize_url(
+                    client_id, get_simkl_redirect_uri(), state, challenge
+                )
+        else:
+            auth_url = (
+                "https://simkl.com/oauth/authorize"
+                f"?response_type=code&client_id={os.environ.get('SIMKL_CLIENT_ID')}"
+                f"&redirect_uri={get_simkl_redirect_uri()}"
+            )
     else:
         return redirect(url_for("config_page"))
 
@@ -3159,6 +3298,7 @@ def authorize_service(service: str):
         auth_url=auth_url,
         service=service.capitalize(),
         code=prefill,
+        error=error,
     )
 
 
@@ -3356,7 +3496,7 @@ def migration_page():
         trakt_token = os.environ.get("TRAKT_ACCESS_TOKEN")
         trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
         simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-        simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
+        simkl_client_id = get_simkl_client_id()
 
         if direction == "trakt_to_simkl":
             if not (trakt_token and trakt_client_id and simkl_token and simkl_client_id):
@@ -3442,7 +3582,7 @@ def plex_webhook():
         stop_event.clear()
 
         if SYNC_PROVIDER in ("simkl", "both"):
-            client_id = os.environ.get("SIMKL_CLIENT_ID")
+            client_id = get_simkl_client_id()
             token = os.environ.get("SIMKL_ACCESS_TOKEN")
             if client_id and token:
                 url = (
@@ -3980,7 +4120,7 @@ def test_connections() -> bool:
     trakt_client_id = os.environ.get("TRAKT_CLIENT_ID")
     trakt_enabled = SYNC_PROVIDER in ("trakt", "both") and bool(trakt_token and trakt_client_id)
     simkl_token = os.environ.get("SIMKL_ACCESS_TOKEN")
-    simkl_client_id = os.environ.get("SIMKL_CLIENT_ID")
+    simkl_client_id = get_simkl_client_id()
     simkl_enabled = SYNC_PROVIDER in ("simkl", "both") and bool(simkl_token and simkl_client_id)
 
     # Require token and base URL for Plex connection
