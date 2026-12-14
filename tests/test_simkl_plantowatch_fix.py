@@ -12,7 +12,6 @@ Covers:
   - Mixed responses with items in different statuses
   - Edge cases: missing "status" field, empty responses, null data
   - Fallback: items using "list" field instead of "status"
-  - Interaction between /sync/history and /sync/all-items
   - Anime items with anidb IDs
   - Items with only TMDB, TVDB, or IMDB IDs
 """
@@ -119,19 +118,9 @@ def _build_all_items_response(movies=None, shows=None, anime=None):
     return resp
 
 
-def _setup_mock(mock_req, history_movies=None, history_episodes=None, all_items=None):
-    """Configure mock to return different responses for each simkl_request call.
-
-    get_simkl_history makes 3 sequential calls:
-      1. GET /sync/history (type=movies)
-      2. GET /sync/history (type=episodes)
-      3. GET /sync/all-items
-    """
-    mock_req.side_effect = [
-        _mock_response(history_movies if history_movies is not None else []),
-        _mock_response(history_episodes if history_episodes is not None else []),
-        _mock_response(all_items if all_items is not None else {}),
-    ]
+def _setup_mock(mock_req, all_items=None):
+    """Configure mock for get_simkl_history, which reads only GET /sync/all-items."""
+    mock_req.side_effect = [_mock_response(all_items if all_items is not None else {})]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -673,68 +662,23 @@ class TestMixedMoviesAndShows:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# INTERACTION with /sync/history
+# /sync/all-items is the only source
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-class TestHistoryAndAllItemsInteraction:
-    """Items from /sync/history should still work; /sync/all-items should
-    only add items not already seen, and only if they're in watched status."""
+class TestAllItemsOnly:
+    """get_simkl_history reads /sync/all-items only (/sync/history is POST-only)."""
 
     @patch("simkl_utils.simkl_request")
-    def test_history_movie_not_overwritten_by_allitems_plantowatch(self, mock_req):
-        """If a movie is in /sync/history (watched) AND in /sync/all-items
-        as plantowatch, it should remain as watched from history."""
-        history_movies = [
-            {
-                "movie": _make_movie("Inception", 2010, imdb="tt1375666"),
-                "watched_at": "2025-01-15T10:00:00Z",
-            }
-        ]
-        # Same movie appears in all-items as plantowatch (e.g. user re-added to PTW)
-        all_items = _build_all_items_response(
-            movies=[
-                _make_movie_item(
-                    _make_movie("Inception", 2010, imdb="tt1375666"),
-                    "plantowatch"
-                )
-            ]
-        )
-        _setup_mock(mock_req, history_movies=history_movies, all_items=all_items)
-
-        movies, _ = get_simkl_history(FAKE_HEADERS)
-        # The movie should still be present from /sync/history
-        assert "imdb://tt1375666" in movies
-        assert movies["imdb://tt1375666"][2] == "2025-01-15T10:00:00Z"
+    def test_makes_a_single_all_items_call(self, mock_req):
+        _setup_mock(mock_req, all_items={})
+        get_simkl_history(FAKE_HEADERS)
+        assert mock_req.call_count == 1
+        assert mock_req.call_args.args[:2] == ("GET", "/sync/all-items")
 
     @patch("simkl_utils.simkl_request")
-    def test_history_movie_not_duplicated_by_completed_allitems(self, mock_req):
-        """Movie in both /sync/history and /sync/all-items (completed)
-        should only appear once, keeping the history entry."""
-        history_movies = [
-            {
-                "movie": _make_movie("The Dark Knight", 2008, imdb="tt0468569"),
-                "watched_at": "2025-01-10T08:00:00Z",
-            }
-        ]
-        all_items = _build_all_items_response(
-            movies=[
-                _make_movie_item(
-                    _make_movie("The Dark Knight", 2008, imdb="tt0468569"),
-                    "completed", "2025-01-10T08:00:00Z"
-                )
-            ]
-        )
-        _setup_mock(mock_req, history_movies=history_movies, all_items=all_items)
-
-        movies, _ = get_simkl_history(FAKE_HEADERS)
-        assert len(movies) == 1
-        assert "imdb://tt0468569" in movies
-
-    @patch("simkl_utils.simkl_request")
-    def test_allitems_adds_completed_movies_not_in_history(self, mock_req):
-        """Movies in /sync/all-items (completed) but not in /sync/history
-        should be included."""
+    def test_completed_movie_is_included_with_title(self, mock_req):
+        """Completed movies are included with title and watch date."""
         all_items = _build_all_items_response(
             movies=[
                 _make_movie_item(
