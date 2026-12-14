@@ -50,6 +50,19 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
 
+      # Build one platform into the local Docker daemon and run it, so the
+      # entrypoint, setpriv and the health check are proven in a real container.
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: plexytrack-smoke:ci
+          cache-from: type=gha
+
+      - name: Smoke test the image
+        run: bash .github/scripts/smoke-test.sh plexytrack-smoke:ci
+
       # Pull requests build both platforms without pushing, so a broken
       # Dockerfile or arm64 wheel shows up before a release.
       - name: Build and push Docker image
