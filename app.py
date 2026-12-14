@@ -9,6 +9,7 @@ PlexyTrackt – Synchronizes Plex watched history with Trakt.
 """
 
 import os
+from urllib.parse import urlsplit
 import json
 import logging
 import secrets
@@ -546,13 +547,53 @@ def verify_credentials(username: str, password: str) -> bool:
     return user_ok and pass_ok
 
 
+def _safe_next_url(target):
+    """Return target if it is a local path (plus query), otherwise None.
+
+    Only paths that start with a single "/" are allowed, so a "next"
+    parameter cannot send the browser to another site. Protocol-relative
+    ("//host"), backslash and control-character tricks are rejected.
+    """
+    if not target or not isinstance(target, str):
+        return None
+    if not target.startswith("/") or target.startswith("//"):
+        return None
+    if "\\" in target or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return None
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
+        return None
+    return target
+
+
+def _is_oauth_callback_path(path: str) -> bool:
+    """True for provider callbacks such as /oauth/simkl, not /oauth itself."""
+    if not path.startswith("/oauth/"):
+        return False
+    rest = path[len("/oauth/"):].strip("/")
+    return bool(rest) and "/" not in rest
+
+
+def _request_target() -> str:
+    """Current path plus query string, without a trailing "?"."""
+    target = request.full_path
+    return target[:-1] if target.endswith("?") else target
+
+
 def login_required(f):
     """Decorator to require authentication for a route."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if not session.get("authenticated"):
+            # Providers send the browser back to /oauth/<service>?code=...
+            # The callback has to run even when this browser is not logged in.
+            if _is_oauth_callback_path(request.path):
+                return f(*args, **kwargs)
             if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
                 return jsonify({"success": False, "error": "Authentication required"}), 401
+            next_url = _safe_next_url(_request_target())
+            if next_url and next_url != "/":
+                return redirect(url_for("login_page", next=next_url))
             return redirect(url_for("login_page"))
         return f(*args, **kwargs)
     return decorated_function
@@ -2492,8 +2533,10 @@ def restore_backup(headers, data: dict) -> None:
 @app.route("/login", methods=["GET", "POST"])
 def login_page():
     """Display login page and handle authentication."""
+    next_url = _safe_next_url(request.values.get("next"))
+
     if session.get("authenticated"):
-        return redirect(url_for("index"))
+        return redirect(next_url or url_for("index"))
 
     error = None
     if request.method == "POST":
@@ -2537,13 +2580,13 @@ def login_page():
                     session["password_upgrade_notice"] = True
 
                 logger.info("Successful login from %s", ip)
-                return redirect(url_for("index"))
+                return redirect(next_url or url_for("index"))
             else:
                 _record_login_attempt(ip)
                 error = "Invalid username or password."
                 logger.warning("Failed login attempt from %s for user '%s'", ip, username)
 
-    return render_template("login.html", error=error)
+    return render_template("login.html", error=error, next_url=next_url or "")
 
 
 @app.route("/api/change_password", methods=["POST"])

@@ -23,6 +23,9 @@
       {% endif %}
 
       <form method="post" class="login-form" autocomplete="off">
+        {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}">
+        {% endif %}
         <div class="form-group">
           <label for="username">Username</label>
           <input type="text" id="username" name="username" class="form-input" required autofocus autocomplete="username">
