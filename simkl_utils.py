@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple, Union
 
 import requests
+from plexapi.exceptions import BadRequest
 
 from utils import (
     guid_to_ids,
@@ -14,6 +15,7 @@ from utils import (
     to_iso_z,
     find_item_by_guid,
     best_guid,
+    _parse_guid_value,
     safe_timestamp_compare,
     ids_to_guid,
     match_guids_to_plex,
@@ -24,7 +26,7 @@ from utils import (
 logger = logging.getLogger(__name__)
 
 APP_NAME = "PlexyTrack"
-APP_VERSION = "v0.5.7"
+APP_VERSION = "v0.5.7"  # x-release-please-version
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
 CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR", "/config")
 STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR", "/state")
@@ -425,6 +427,30 @@ def _plex_watchlist_items(plex):
             return []
 
 
+def _id_tokens(ids: dict, media_type: str) -> set:
+    """Return typed tokens such as movie:tmdb://1 for a Simkl ids dict.
+
+    TMDB and TVDB number movies and shows separately, so the media type is
+    part of the token.
+    """
+    return {
+        f"{media_type}:{key}://{ids[key]}"
+        for key in ("imdb", "tmdb", "tvdb", "anidb")
+        if ids.get(key)
+    }
+
+
+def _plex_id_tokens(item) -> set:
+    """Return typed tokens for every GUID of a Plex item, not just the preferred one."""
+    media_type = "movie" if getattr(item, "type", "") == "movie" else "show"
+    tokens = set()
+    for g in getattr(item, "guids", []) or []:
+        val = _parse_guid_value(g.id)
+        if val and val.split("://", 1)[1]:
+            tokens.add(f"{media_type}:{val}")
+    return tokens
+
+
 def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -> Tuple[int, int]:
     """Bidirectionally sync the Plex Discover watchlist with Simkl plan-to-watch.
 
@@ -439,10 +465,12 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
     """
     watch_items = _plex_watchlist_items(plex)
     plex_index: Dict[str, object] = {}
+    plex_tokens: set = set()
     for item in watch_items:
         guid = best_guid(item)
         if guid:
             plex_index[guid] = item
+        plex_tokens |= _plex_id_tokens(item)
 
     simkl_data = get_simkl_watchlist(headers)
     simkl_index: Dict[str, dict] = {}
@@ -461,6 +489,24 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         if guid:
             simkl_index[guid] = {"type": "show", "ids": sh.get("ids", {})}
 
+    # Simkl already tracks a title in any list (watching, completed, hold,
+    # dropped, plan-to-watch, anime included). Adding it to plan-to-watch again
+    # would move it, so only titles Simkl does not track at all are pushed.
+    simkl_tokens: set = set()
+    for bucket, media_type, object_keys in (
+        ("movies", "movie", ("movie",)),
+        ("shows", "show", ("show",)),
+        ("anime", "show", ("show", "anime")),
+    ):
+        for entry in simkl_data.get(bucket, []) or []:
+            media = {}
+            for object_key in object_keys:
+                media = entry.get(object_key, {}) or {}
+                if media:
+                    break
+            kind = "movie" if entry.get("anime_type") == "movie" else media_type
+            simkl_tokens |= _id_tokens(media.get("ids", {}) or {}, kind)
+
     added_to_simkl = 0
     added_to_plex = 0
 
@@ -469,7 +515,7 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         movies: List[dict] = []
         shows: List[dict] = []
         for guid, item in plex_index.items():
-            if guid in simkl_index:
+            if _plex_id_tokens(item) & simkl_tokens:
                 continue
             obj: Dict[str, Union[str, int, dict]] = {"title": getattr(item, "title", None)}
             year = normalize_year(getattr(item, "year", None))
@@ -499,18 +545,29 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         except Exception:  # noqa: BLE001
             account = None
         to_add = []
-        for guid in simkl_index:
-            if guid in plex_index:
+        for guid, entry in simkl_index.items():
+            if _id_tokens(entry["ids"] or {}, entry["type"]) & plex_tokens:
                 continue
             item = find_item_by_guid(plex, guid)
             if item is not None:
                 to_add.append(item)
         if to_add and account is not None:
-            try:
-                account.addToWatchlist(to_add)
-                added_to_plex = len(to_add)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Failed adding items to Plex Discover watchlist: %s", exc)
+            # One call per title: plexapi raises on the first title that is
+            # already on the watchlist and would skip the rest of a batch.
+            for item in to_add:
+                try:
+                    account.addToWatchlist([item])
+                    added_to_plex += 1
+                except BadRequest as exc:
+                    if "already on the watchlist" in str(exc):
+                        logger.debug("Already on Plex Discover watchlist: %s", exc)
+                    elif "(429)" in str(exc):
+                        logger.error("Plex rate limit hit, stopping watchlist adds for this run: %s", exc)
+                        break
+                    else:
+                        logger.error("Failed adding item to Plex Discover watchlist: %s", exc)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("Failed adding item to Plex Discover watchlist: %s", exc)
 
     if added_to_simkl or added_to_plex:
         logger.info(

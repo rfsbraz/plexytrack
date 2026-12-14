@@ -41,6 +41,9 @@
       </header>
 
       <main class="content-area">
+        {% if error %}
+        <div class="status-message error">{{ error }}</div>
+        {% endif %}
         {% if code %}
         <section class="card">
           <h2>
