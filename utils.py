@@ -273,7 +273,7 @@ def reset_sections_cache():
     _guid_index_timestamp.clear()
 
 
-def _build_guid_index(plex) -> Dict[str, object]:
+def _build_guid_index(plex, strict: bool = False) -> Dict[str, object]:
     """Build a GUID -> Plex item index for fast lookups.
 
     Scans all movie and show library sections once and indexes items by their
@@ -288,6 +288,8 @@ def _build_guid_index(plex) -> Dict[str, object]:
             try:
                 items = sec.all()
             except Exception:
+                if strict:
+                    raise
                 continue
             for item in items:
                 # Primary GUID
@@ -300,8 +302,21 @@ def _build_guid_index(plex) -> Dict[str, object]:
                     if gid:
                         index[gid] = item
     except Exception as exc:
+        if strict:
+            raise
         logger.warning("Failed to build GUID index: %s", exc)
     logger.info("Built GUID index with %d entries", len(index))
+    return index
+
+
+def refresh_guid_index(plex) -> Dict[str, object]:
+    """Rebuild the GUID index and return it. Raises if the library cannot be read."""
+    import time
+
+    index = _build_guid_index(plex, strict=True)
+    server_key = getattr(plex, "machineIdentifier", "default")
+    _guid_index[server_key] = index
+    _guid_index_timestamp[server_key] = time.time()
     return index
 
 

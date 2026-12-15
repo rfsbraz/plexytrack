@@ -15,6 +15,7 @@ from utils import (
     simkl_episode_key,
     to_iso_z,
     find_item_by_guid,
+    refresh_guid_index,
     best_guid,
     _parse_guid_value,
     safe_timestamp_compare,
@@ -1603,14 +1604,24 @@ def _same_type(plex_item, kind: str) -> bool:
 def apply_simkl_ratings(plex, headers, ratings: Optional[List[dict]] = None) -> bool:
     """Apply ratings from Simkl to matching Plex items.
 
-    Returns ``False`` if the ratings could not be read, so the caller can try again.
+    Returns ``False`` if Simkl or the Plex library could not be read, or a rating
+    could not be written, so the caller can try again.
     """
     if ratings is None:
         try:
             ratings = fetch_simkl_ratings(headers, strict=True)
         except Exception:  # noqa: BLE001
             return False
+    try:
+        library = refresh_guid_index(plex)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Could not read the Plex library, the ratings import will run again: %s", exc)
+        return False
+    if not library:
+        logger.warning("The Plex library has no movies or shows to rate, the ratings import will run again")
+        return False
     count = 0
+    failed = 0
     for item in ratings:
         ids = item.get("ids", {})
         rating = item.get("rating")
@@ -1629,11 +1640,14 @@ def apply_simkl_ratings(plex, headers, ratings: Optional[List[dict]] = None) -> 
             plex_item.rate(float(rating))
             count += 1
         except Exception as exc:  # noqa: BLE001
+            failed += 1
             logger.debug("Failed to rate item %s: %s", guids[0], exc)
 
     if count:
         logger.info("Applied %d ratings from Simkl to Plex", count)
-    return True
+    if failed:
+        logger.warning("Could not rate %d items in Plex, the ratings import will run again", failed)
+    return not failed
 
 
 def ratings_import_pending() -> bool:

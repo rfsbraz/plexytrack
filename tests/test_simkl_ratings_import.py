@@ -104,6 +104,12 @@ def _plex(kind):
     return item
 
 
+@pytest.fixture(autouse=True)
+def readable_plex(monkeypatch):
+    """These tests use a mock Plex, so give it a library that reads fine."""
+    monkeypatch.setattr(su, "refresh_guid_index", lambda plex: {"plex://movie/1": object()})
+
+
 @pytest.fixture
 def simkl(monkeypatch):
     calls = []
@@ -276,3 +282,33 @@ class TestZeroAndMissingData:
         monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: None)
 
         su.apply_simkl_ratings(MagicMock(), {}, ratings)
+
+
+class TestEveryTypeMustBeReadBeforeApplying:
+    def _serve(self, monkeypatch, failing=(), payloads=None):
+        def fake(method, endpoint, headers, **kwargs):
+            kind = endpoint.split("/")[3]
+            if kind in failing:
+                raise RuntimeError("down")
+            resp = MagicMock(content=b"{}")
+            resp.json.return_value = (payloads or {}).get(kind, {kind: RESPONSE[kind]})
+            return resp
+
+        monkeypatch.setattr(su, "simkl_request", fake)
+
+    def test_a_failed_type_makes_apply_report_failure_and_rate_nothing(self, monkeypatch):
+        self._serve(monkeypatch, failing=("anime",))
+        library = {guid: _plex(kind) for guid, (_, kind) in EXPECTED.items()}
+        monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: library.get(guid))
+
+        assert su.apply_simkl_ratings(MagicMock(), {}) is False
+
+        for item in library.values():
+            item.rate.assert_not_called()
+
+    def test_a_payload_that_is_not_a_dict_skips_only_that_type(self, monkeypatch):
+        self._serve(monkeypatch, payloads={"movies": [], "anime": None})
+
+        items = su.fetch_simkl_ratings({})
+
+        assert sorted(i["ids"]["simkl"] for i in items) == [9101, 9102, 9103]
