@@ -15,8 +15,9 @@ from types import SimpleNamespace
 from typing import Dict, Iterator, List, Optional
 
 import simkl_utils
+from plex_utils import _is_watched
 from simklarr.validate import _scrub, plex_credentials, simkl_credentials
-from utils import best_guid, env_get, episodes_missing_from
+from utils import best_guid, env_get, episodes_missing_from, find_item_by_guid, get_show_from_library, valid_guid
 
 DIRECTIONS_FROM_PLEX = ("both", "plex_to_service")
 DIRECTIONS_TO_PLEX = ("both", "service_to_plex")
@@ -49,6 +50,15 @@ class _RecordingAccount:
 
     def __init__(self, real, recorded: List[tuple]):
         self._real, self._recorded = real, recorded
+        self.read_error: Optional[Exception] = None
+
+    def watchlist(self, *args, **kwargs):
+        """The sync code swallows a failed read and carries on with an empty list. Remember it."""
+        try:
+            return self._real.watchlist(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            self.read_error = exc
+            raise
 
     def addToWatchlist(self, items):
         self._recorded.append(("add", items))
@@ -63,9 +73,12 @@ class _RecordingAccount:
 class _RecordingPlex:
     def __init__(self, real, recorded: List[tuple]):
         self._real, self._recorded = real, recorded
+        self.account: Optional[_RecordingAccount] = None
 
     def myPlexAccount(self):
-        return _RecordingAccount(self._real.myPlexAccount(), self._recorded)
+        if self.account is None:
+            self.account = _RecordingAccount(self._real.myPlexAccount(), self._recorded)
+        return self.account
 
     def __getattr__(self, name):
         return getattr(self._real, name)
@@ -100,7 +113,7 @@ def _tokens(kind: str, ids: dict) -> set:
 # --- sections -------------------------------------------------------------------------
 
 
-def _history(app, headers, plex_user_is_owner: bool, last_sync) -> dict:
+def _history(app, plex, headers, plex_user_is_owner: bool, last_sync) -> dict:
     direction = app.HISTORY_SYNC_DIRECTION
     simkl_movies, simkl_episodes = simkl_utils.get_simkl_history(headers, date_from=last_sync)
     plex_movies, plex_episodes = app.get_selected_user_history(mindate=last_sync)
@@ -126,7 +139,7 @@ def _history(app, headers, plex_user_is_owner: bool, last_sync) -> dict:
                 "watched_at": e.get("watched_at"), "reason": "watched on Plex, not in Simkl history",
             })
 
-    to_plex = _side(movies=[], episodes=[])
+    to_plex = _side(movies=[], episodes=[], skipped_not_in_library=0, skipped_already_watched=0)
     if direction not in DIRECTIONS_TO_PLEX:
         to_plex["skipped"] = f"history direction is {direction}"
     elif not plex_user_is_owner:
@@ -141,18 +154,42 @@ def _history(app, headers, plex_user_is_owner: bool, last_sync) -> dict:
     else:
         for key in sorted(set(simkl_movies) - set(plex_movies), key=str):
             title, year, watched_at = simkl_movies[key]
-            to_plex["movies"].append({
-                "title": title, "year": year, "id": key, "watched_at": watched_at,
-                "reason": "in Simkl history, not watched on Plex",
-            })
+            item = find_item_by_guid(plex, key) if valid_guid(key) else None
+            if item is None or getattr(item, "type", "movie") != "movie":
+                to_plex["skipped_not_in_library"] += 1
+            elif _is_watched(item):
+                to_plex["skipped_already_watched"] += 1
+            else:
+                to_plex["movies"].append({
+                    "title": title, "year": year, "id": key, "watched_at": watched_at,
+                    "reason": "in Simkl history, in your Plex library, not watched on Plex",
+                })
         for key in sorted(episodes_missing_from(simkl_eps, plex_eps), key=str):
             show, code, watched_at = simkl_episodes[key]
+            if isinstance(key, tuple):
+                in_library = find_item_by_guid(plex, key[0]) is not None
+            else:
+                in_library = get_show_from_library(plex, show) is not None
+            if not in_library:
+                to_plex["skipped_not_in_library"] += 1
+                continue
             to_plex["episodes"].append({
                 "show": show, "code": code, "id": _ident(key), "watched_at": watched_at,
-                "reason": "in Simkl history, not watched on Plex",
+                "reason": "in Simkl history, show is in your Plex library, not watched on Plex",
             })
     return _section(bool(app.SYNC_WATCHED) or direction in DIRECTIONS_TO_PLEX, direction,
                     plex_to_simkl=to_simkl, simkl_to_plex=to_plex)
+
+
+def _read_simkl_ratings(headers) -> List[dict]:
+    """Read Simkl ratings, raising on failure (fetch_simkl_ratings logs it and returns nothing)."""
+    resp = simkl_utils.simkl_request("GET", "/sync/ratings", headers)
+    data = resp.json() if resp.content else {}
+    return [
+        {"type": kind, "ids": entry.get("ids", {}), "rating": entry.get("rating")}
+        for kind, bucket in (("movie", "movies"), ("show", "shows"))
+        for entry in data.get(bucket, [])
+    ]
 
 
 def _ratings(app, plex, headers, plex_user_is_owner: bool) -> dict:
@@ -165,7 +202,8 @@ def _ratings(app, plex, headers, plex_user_is_owner: bool) -> dict:
         return _section(False, direction, plex_to_simkl=_side(reason, items=[], unchanged=0),
                         simkl_to_plex=_side(reason, items=[], unchanged=0))
 
-    simkl_ratings = simkl_utils.fetch_simkl_ratings(headers)
+    simkl_ratings = _read_simkl_ratings(headers)
+    exported: List[tuple] = []
 
     if direction not in DIRECTIONS_FROM_PLEX:
         to_simkl["skipped"] = f"ratings direction is {direction}"
@@ -178,6 +216,7 @@ def _ratings(app, plex, headers, plex_user_is_owner: bool) -> dict:
             for kind, entries in (("movie", write["payload"].get("movies", [])), ("show", write["payload"].get("shows", []))):
                 for entry in entries:
                     mine = _tokens(kind, entry.get("ids") or {})
+                    exported.append((kind, mine, entry["rating"]))
                     theirs = next((r["rating"] for r in simkl_ratings
                                    if r["type"] == kind and mine & _tokens(kind, r.get("ids") or {})), None)
                     if theirs is not None and int(theirs) == entry["rating"]:
@@ -195,6 +234,11 @@ def _ratings(app, plex, headers, plex_user_is_owner: bool) -> dict:
     elif not plex_user_is_owner:
         to_plex["skipped"] = "managed user, Simkl ratings are only written to the owner account"
     else:
+        # A real sync exports first, so Simkl already holds the Plex ratings when it imports.
+        for rating in simkl_ratings:
+            for kind, mine, value in exported:
+                if rating["type"] == kind and mine & _tokens(kind, rating.get("ids") or {}):
+                    rating["rating"] = value
         for rating in simkl_ratings:
             if rating.get("rating") is None:
                 continue
@@ -224,8 +268,11 @@ def _watchlist(app, plex, headers) -> dict:
         return _section(False, direction, plex_to_simkl=_side(reason, items=[]), simkl_to_plex=_side(reason, items=[]))
 
     plex_writes: List[tuple] = []
+    recording_plex = _RecordingPlex(plex, plex_writes)
     with _simkl_writes_recorded() as simkl_writes:
-        simkl_utils.sync_watchlist_plex_simkl(_RecordingPlex(plex, plex_writes), headers, direction=direction)
+        simkl_utils.sync_watchlist_plex_simkl(recording_plex, headers, direction=direction)
+    if recording_plex.account is not None and recording_plex.account.read_error is not None:
+        raise RuntimeError(f"could not read the Plex watchlist: {recording_plex.account.read_error}")
     for write in simkl_writes:
         if write["endpoint"] != "/sync/add-to-list":
             continue
@@ -273,6 +320,9 @@ def run() -> dict:
         "summary": {},
         "notes": [
             "Simkl ratings are skipped by a real sync when Simkl reports no rating change since the last sync. This preview always lists them.",
+            "Simkl history counts for Plex only when the title is in your Plex library and not watched. Episode watched state is not checked.",
+            "Each service is read once. A real sync runs history first, which can change what the watchlist step sees.",
+            "Plex history reads that fail inside the app are logged, not raised, so an incomplete read can look like an empty one.",
         ],
     }
 
@@ -312,7 +362,7 @@ def run() -> dict:
     is_owner = bool(user.get("is_owner", False))
 
     for name, build in (
-        ("history", lambda: _history(app, headers, is_owner, last_sync)),
+        ("history", lambda: _history(app, plex, headers, is_owner, last_sync)),
         ("ratings", lambda: _ratings(app, plex, headers, is_owner)),
         ("watchlist", lambda: _watchlist(app, plex, headers)),
     ):
@@ -345,6 +395,9 @@ def format_summary(report: dict) -> str:
         for side, label in (("plex_to_simkl", "Plex -> Simkl"), ("simkl_to_plex", "Simkl -> Plex")):
             data = section[side]
             note = f" (skipped: {data['skipped']})" if data["skipped"] else ""
+            for key in ("skipped_not_in_library", "skipped_already_watched"):
+                if data.get(key):
+                    note += f" ({data[key]} {key[len('skipped_'):].replace('_', ' ')})"
             lines.append(f"{name} {label}: {report['summary'][name][side]}{note}")
             for key, items in data.items():
                 if isinstance(items, list):

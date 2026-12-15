@@ -70,6 +70,14 @@ def plex_entry(title, item_type, guid, year=2020):
     return item
 
 
+def lib_movie(watched=False):
+    return SimpleNamespace(type="movie", isWatched=watched, title="library movie")
+
+
+def lib_show():
+    return SimpleNamespace(type="show", title="library show")
+
+
 @pytest.fixture
 def world(home, monkeypatch):  # noqa: F811
     for name in SETTING_GLOBALS:
@@ -104,10 +112,13 @@ def world(home, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app, "_plex_connection_ok", True)
     monkeypatch.setattr(simkl_utils, "simkl_request", simkl)
     monkeypatch.setattr(plex_utils, "get_cached_ratings", lambda p: {})
-    monkeypatch.setattr(simkl_utils, "find_item_by_guid", lambda p, g: None)
+    library = {}
+    monkeypatch.setattr(simkl_utils, "find_item_by_guid", lambda p, g: library.get(g))
+    monkeypatch.setattr(preview, "find_item_by_guid", lambda p, g: library.get(g))
+    monkeypatch.setattr(preview, "get_show_from_library", lambda p, title: library.get("show:" + title))
     plex_history = {"movies": {}, "episodes": {}}
     monkeypatch.setattr(app, "get_selected_user_history", lambda mindate=None: (plex_history["movies"], plex_history["episodes"]))
-    ns = SimpleNamespace(home=home, plex=plex, account=account, simkl=simkl, history=plex_history, monkeypatch=monkeypatch)
+    ns = SimpleNamespace(library=library, home=home, plex=plex, account=account, simkl=simkl, history=plex_history, monkeypatch=monkeypatch)
 
     def settings(**values):
         data = json.loads((home / "settings.json").read_text())
@@ -135,22 +146,30 @@ def test_history_lists_what_each_side_is_missing_with_reasons(world):
         "imdb://ttEp2": {"show": "Shared Show", "code": "S01E02", "watched_at": None},
     })
     world.simkl.items = {
-        "movies": [simkl_movie("Both Film", 2002, "ttBoth"), simkl_movie("Simkl Only Film", 2003, "ttSimklOnly")],
+        "movies": [simkl_movie("Both Film", 2002, "ttBoth"), simkl_movie("Simkl Only Film", 2003, "ttSimklOnly"),
+                   simkl_movie("Not In Library", 2004, "ttGone"), simkl_movie("Seen Film", 2005, "ttSeen")],
         "shows": [simkl_show("Simkl Show", "ttShow", episodes=[(1, 1)]),
-                  simkl_show("Shared Show", "ttShared", episodes=[(1, 2)])],
+                  simkl_show("Shared Show", "ttShared", episodes=[(1, 2)]),
+                  simkl_show("Other Show", "ttOther", episodes=[(1, 1)])],
     }
+    world.library["imdb://ttSimklOnly"] = lib_movie()
+    world.library["imdb://ttSeen"] = lib_movie(watched=True)
+    world.library["imdb://ttShow"] = lib_show()
     h = report_for(world)["history"]
     assert [m["title"] for m in h["plex_to_simkl"]["movies"]] == ["Plex Only Film"]
     assert h["plex_to_simkl"]["movies"][0]["reason"] == "watched on Plex, not in Simkl history"
     assert [(e["show"], e["code"]) for e in h["plex_to_simkl"]["episodes"]] == [("Plex Show", "S01E01")]
     assert [m["title"] for m in h["simkl_to_plex"]["movies"]] == ["Simkl Only Film"]
-    assert h["simkl_to_plex"]["movies"][0]["reason"] == "in Simkl history, not watched on Plex"
+    assert "in your Plex library" in h["simkl_to_plex"]["movies"][0]["reason"]
     assert [(e["show"], e["code"]) for e in h["simkl_to_plex"]["episodes"]] == [("Simkl Show", "S01E01")]
+    assert h["simkl_to_plex"]["skipped_not_in_library"] == 2  # a movie and an episode of Other Show
+    assert h["simkl_to_plex"]["skipped_already_watched"] == 1
 
 
 def test_history_respects_direction_and_the_watched_setting(world):
     world.history["movies"]["imdb://ttA"] = {"title": "A", "year": 2000, "watched_at": None}
     world.simkl.items = {"movies": [simkl_movie("B", 2001, "ttB")]}
+    world.library["imdb://ttB"] = lib_movie()
     world.settings(history_direction="service_to_plex")
     h = report_for(world)["history"]
     assert h["plex_to_simkl"]["movies"] == [] and "service_to_plex" in h["plex_to_simkl"]["skipped"]
@@ -206,6 +225,42 @@ def test_ratings_show_new_and_changed_and_count_unchanged(world, monkeypatch):
     assert [i["title"] for i in r["simkl_to_plex"]["items"]] == ["Simkl Rated Film"]
     assert r["simkl_to_plex"]["items"][0]["reason"] == "rated 7 on Simkl, not rated on Plex"
     plex_item.rate.assert_not_called()
+
+
+def test_ratings_imports_are_planned_after_the_exports(world, monkeypatch):
+    world.history["movies"]["imdb://ttX"] = {"title": "X", "year": 2000, "watched_at": None}
+    both = plex_entry("Both Rated Film", "movie", "imdb://ttBoth")
+    world.plex.library.sections.return_value = [SimpleNamespace(key=1, type="movie", title="Films")]
+    world.plex.fetchItem.side_effect = lambda key: both
+    monkeypatch.setattr(plex_utils, "get_cached_ratings", lambda p: {"1": {"101": 8.0}})
+    world.simkl.ratings = {"movies": [{"ids": {"imdb": "ttBoth"}, "rating": 9}]}
+    plex_item = SimpleNamespace(title="Both Rated Film", userRating=8.0)
+    world.library["imdb://ttBoth"] = plex_item
+    r = report_for(world)["ratings"]
+    assert [i["rating"] for i in r["plex_to_simkl"]["items"]] == [8]
+    assert r["simkl_to_plex"]["items"] == [] and r["simkl_to_plex"]["unchanged"] == 1
+
+
+def test_a_failed_ratings_read_is_an_error_not_an_empty_list(world, monkeypatch):
+    real = world.simkl
+
+    def failing(method, endpoint, headers, **kwargs):
+        if endpoint == "/sync/ratings":
+            raise RuntimeError("timeout")
+        return real(method, endpoint, headers, **kwargs)
+
+    monkeypatch.setattr(simkl_utils, "simkl_request", failing)
+    r = report_for(world)
+    assert [e["section"] for e in r["errors"]] == ["ratings"]
+    assert r["ratings"] is None
+
+
+def test_a_failed_watchlist_read_is_an_error(world):
+    world.plex.watchlist.side_effect = Exception("plex.tv is down")
+    world.account.watchlist.side_effect = Exception("plex.tv is down")
+    r = report_for(world)
+    assert [e["section"] for e in r["errors"]] == ["watchlist"]
+    assert "could not read the Plex watchlist" in r["errors"][0]["message"]
 
 
 def test_ratings_off_reads_nothing(world):
@@ -279,7 +334,7 @@ def test_simkl_read_failure_is_reported_and_hides_the_token(world, monkeypatch):
         raise RuntimeError("boom simkl-secret-token-456")
     monkeypatch.setattr(simkl_utils, "simkl_request", boom)
     r = report_for(world)
-    assert {e["section"] for e in r["errors"]} == {"history", "watchlist"}
+    assert {e["section"] for e in r["errors"]} == {"history", "ratings", "watchlist"}
     assert "simkl-secret-token-456" not in json.dumps(r)
     assert cli.main(["--dry-run", "--report-json", "-"]) == 1
 

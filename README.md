@@ -185,7 +185,14 @@ docker exec simklarr python -m simklarr --dry-run --report-json /config/preview.
 }
 ```
 
-The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. Ratings from Simkl are always listed, but a real sync skips them when Simkl reports no change since the last run. Removal sync is not part of the preview yet.
+The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. Removal sync is not part of the preview yet.
+
+What the preview does not reproduce exactly:
+
+- Simkl history only counts for Plex when the title is in your Plex library and not already watched. The counts of skipped titles are in the report. Episode watched state is not checked.
+- Ratings from Simkl are always listed, but a real sync skips them when Simkl reports no change since the last run.
+- Each service is read once. A real sync runs history first, which can change what the watchlist step sees.
+- If Plex or Simkl cannot be read, the section is listed under "errors" in the report and the exit code is 1. Plex history reads that fail inside the app are logged, not raised, so they can look empty.
 
 ## Quick Start
 
