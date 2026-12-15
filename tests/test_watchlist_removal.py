@@ -67,6 +67,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(su, "get_simkl_watchlist", lambda h: w.simkl)
     monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: w.library.get(g))
     w.add_response = {}
+    w.key = "plex:acct-1|simkl:user-1"
+    monkeypatch.setattr(su, "_watchlist_snapshot_key", lambda plex, headers: w.key)
     monkeypatch.setattr(
         su, "add_items_to_simkl_list", lambda *a, **k: w.added_to_simkl.append(k) or w.add_response
     )
@@ -74,8 +76,9 @@ def world(monkeypatch, tmp_path):
     return w
 
 
-def _save(world, *titles):
-    world.snapshot.write_text(json.dumps({"titles": [list(t) for t in titles]}))
+def _save(world, *titles, key=None):
+    key = key or world.key
+    world.snapshot.write_text(json.dumps({"key": key, "titles": [list(t) for t in titles]}))
 
 
 def _saved(world):
@@ -572,3 +575,123 @@ class TestSettingPrecedenceAndParsing:
         monkeypatch.delenv("PLEXYTRACK_WATCHLIST_REMOVAL_SYNC", raising=False)
         self._load(monkeypatch, tmp_path, {"watchlist_removal_sync": raw})
         assert app.WATCHLIST_REMOVAL_SYNC is expected
+
+
+class TestSnapshotBelongsToTheAccounts:
+    def _gone_from_plex(self, world):
+        world.simkl = {
+            "movies": [_simkl_movie("Moonfall Harbor", "tt9000001")],
+            "shows": [_simkl_show("River Atlas", 9100)],
+        }
+        world.plex.watchlist.return_value = [_plex_item("River Atlas", "show", "tmdb://9100")]
+
+    def test_a_snapshot_from_other_accounts_is_a_first_run(self, world):
+        _save(world, MOON, RIVER, key="plex:acct-2|simkl:user-1")
+        self._gone_from_plex(world)
+
+        _sync(world, direction="plex_to_service")
+
+        assert world.removed_from_simkl == []
+        data = json.loads(world.snapshot.read_text())
+        assert data["key"] == world.key
+        assert sorted(sorted(t) for t in data["titles"]) == [RIVER]
+
+    def test_a_snapshot_in_the_old_format_is_a_first_run(self, world):
+        world.snapshot.write_text(json.dumps({"titles": [MOON, RIVER]}))
+        self._gone_from_plex(world)
+
+        _sync(world, direction="plex_to_service")
+
+        assert world.removed_from_simkl == []
+        assert json.loads(world.snapshot.read_text())["key"] == world.key
+
+    def test_a_snapshot_with_the_same_key_still_removes(self, world):
+        _save(world, MOON, RIVER)
+        self._gone_from_plex(world)
+
+        _sync(world, direction="plex_to_service")
+
+        assert len(world.removed_from_simkl[0]["movies"]) == 1
+
+
+class TestSnapshotKey:
+    def _plex(self, **account):
+        plex = MagicMock()
+        plex.myPlexAccount.return_value = SimpleNamespace(**account)
+        return plex
+
+    def _simkl(self, monkeypatch, payload=None, error=None):
+        def fake(method, endpoint, headers, **kwargs):
+            assert (method, endpoint) == ("GET", "/users/settings")
+            if error:
+                raise error
+            resp = MagicMock()
+            resp.json.return_value = payload
+            return resp
+
+        monkeypatch.setattr(su, "simkl_request", fake)
+
+    def test_uses_the_plex_uuid_and_the_simkl_account_id(self, monkeypatch):
+        self._simkl(monkeypatch, {"account": {"id": 42}})
+        assert su._watchlist_snapshot_key(self._plex(uuid="abc", id=7), {}) == "plex:abc|simkl:42"
+
+    def test_falls_back_to_the_plex_id(self, monkeypatch):
+        self._simkl(monkeypatch, {"account": {"id": 42}})
+        assert su._watchlist_snapshot_key(self._plex(id=7), {}) == "plex:7|simkl:42"
+
+    def test_falls_back_to_a_hash_of_the_simkl_token_without_keeping_it(self, monkeypatch):
+        self._simkl(monkeypatch, error=RuntimeError("down"))
+        headers = {"Authorization": "Bearer secret-token-value"}
+
+        key = su._watchlist_snapshot_key(self._plex(uuid="abc"), headers)
+
+        assert key.startswith("plex:abc|simkl:token-")
+        assert "secret-token-value" not in key
+        assert key == su._watchlist_snapshot_key(self._plex(uuid="abc"), headers)
+
+    def test_no_plex_account_id_gives_no_key(self, monkeypatch):
+        self._simkl(monkeypatch, {"account": {"id": 42}})
+        assert su._watchlist_snapshot_key(self._plex(), {}) is None
+
+
+class TestWatchedCheckUsesEveryGuid:
+    def test_a_library_copy_found_only_by_another_id_still_counts_as_watched(self, world):
+        title = ["movie:imdb://tt9000001", "movie:tmdb://8001"]
+        _save(world, title, RIVER)
+        world.simkl = {
+            "movies": [
+                {"status": "plantowatch", "movie": {"title": "Moonfall Harbor", "ids": {"imdb": "tt9000001", "tmdb": 8001}}}
+            ],
+            "shows": [_simkl_show("River Atlas", 9100)],
+        }
+        watched = _plex_item("Moonfall Harbor", "movie", "tmdb://8001")
+        watched.viewCount = 2
+        world.library = {"tmdb://8001": watched}
+        world.plex.watchlist.return_value = [_plex_item("River Atlas", "show", "tmdb://9100")]
+
+        _sync(world)
+
+        assert world.removed_from_simkl == []
+
+
+class TestWatchedExemptionLastsForever:
+    def test_a_title_exempted_as_watched_is_not_removed_on_a_later_run(self, world):
+        _save(world, MOON, RIVER)
+        world.simkl = {
+            "movies": [_simkl_movie("Moonfall Harbor", "tt9000001")],
+            "shows": [_simkl_show("River Atlas", 9100)],
+        }
+        watched = _plex_item("Moonfall Harbor", "movie", "imdb://tt9000001")
+        watched.viewCount = 1
+        world.library = {"imdb://tt9000001": watched}
+        world.plex.watchlist.return_value = [_plex_item("River Atlas", "show", "tmdb://9100")]
+
+        _sync(world)  # run 1: gone from Plex because it was watched
+        assert world.removed_from_simkl == []
+        assert MOON not in _saved(world)
+
+        # The library copy is deleted later, so nothing marks it as watched.
+        world.library = {}
+        _sync(world)  # run 2
+
+        assert world.removed_from_simkl == []
