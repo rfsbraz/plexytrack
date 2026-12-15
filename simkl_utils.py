@@ -1490,7 +1490,11 @@ def _simkl_rating_index(ratings: List[dict]) -> Dict[str, int]:
 
 def _simkl_differs(item, rating, simkl_index: Dict[str, int]) -> bool:
     """True if Simkl rates the Plex item with a different score."""
-    for token in _plex_id_tokens(item):
+    tokens = _plex_id_tokens(item)
+    primary = best_guid(item)
+    if primary:
+        tokens.add(f"{'movie' if getattr(item, 'type', '') == 'movie' else 'show'}:{primary}")
+    for token in tokens:
         if token in simkl_index:
             return simkl_index[token] != int(round(float(rating)))
     return False
@@ -1608,10 +1612,15 @@ def fetch_simkl_ratings(headers, strict: bool = False) -> List[dict]:
     for list_key, media_key in (("movies", "movie"), ("shows", "show"), ("anime", "show")):
         for row in data.get(list_key) or []:
             media = row.get(media_key) or {}
-            items.append(
-                {"type": media_key, "ids": media.get("ids") or {}, "rating": row.get("user_rating")}
-            )
+            kind = "movie" if row.get("anime_type") == "movie" else media_key
+            items.append({"type": kind, "ids": media.get("ids") or {}, "rating": row.get("user_rating")})
     return items
+
+
+def _same_type(plex_item, kind: str) -> bool:
+    """False only when the Plex item is known to be a movie where a show is meant, or the reverse."""
+    plex_kind = getattr(plex_item, "type", None)
+    return not isinstance(plex_kind, str) or (plex_kind == "movie") == (kind == "movie")
 
 
 def _plex_user_rating(item) -> Optional[float]:
@@ -1641,19 +1650,12 @@ def apply_simkl_ratings(
         if rating is None:
             continue
 
-        guid = None
-        if ids.get("imdb"):
-            guid = f"imdb://{ids['imdb']}"
-        elif ids.get("tmdb"):
-            guid = f"tmdb://{ids['tmdb']}"
-        elif ids.get("tvdb"):
-            guid = f"tvdb://{ids['tvdb']}"
-        elif ids.get("anidb"):
-            guid = f"anidb://{ids['anidb']}"
-        if not guid:
-            continue
-
-        plex_item = find_item_by_guid(plex, guid)
+        guids = [f"{key}://{ids[key]}" for key in ("imdb", "tmdb", "tvdb", "anidb") if ids.get(key)]
+        guid = guids[0] if guids else None
+        plex_item = next(
+            (i for i in (find_item_by_guid(plex, g) for g in guids) if i and _same_type(i, item["type"])),
+            None,
+        )
         if not plex_item:
             continue
 
@@ -1673,6 +1675,14 @@ def apply_simkl_ratings(
         logger.info("Applied %d ratings from Simkl to Plex", count)
 
 
+def _push_ratings(plex, headers, simkl_ratings=None):
+    """Push Plex ratings. A failure is logged so the import still runs."""
+    try:
+        sync_simkl_ratings(plex, headers, simkl_ratings=simkl_ratings)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Ratings sync (Plex -> Simkl) failed: %s", exc)
+
+
 def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
     """Two-way ratings sync where ``winner`` decides a conflict.
 
@@ -1682,7 +1692,7 @@ def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
     A title rated on only one side reaches the other side either way.
     """
     if winner == RATINGS_WINNER_PLEX:
-        sync_simkl_ratings(plex, headers)
+        _push_ratings(plex, headers)
         if simkl_changed:
             apply_simkl_ratings(plex, headers, keep_plex=True)
         return
@@ -1691,5 +1701,5 @@ def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
     except Exception:  # noqa: BLE001
         logger.error("Ratings sync skipped: Simkl ratings could not be read")
         return
-    sync_simkl_ratings(plex, headers, simkl_ratings=simkl_ratings)
+    _push_ratings(plex, headers, simkl_ratings)
     apply_simkl_ratings(plex, headers, simkl_ratings, only_differing=True)

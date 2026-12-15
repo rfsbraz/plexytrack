@@ -45,7 +45,8 @@ def world(monkeypatch):
     c = _plex_item(3, "Paper Kites", "movie", "imdb://tt9000003", None)
     d = _plex_item(4, "Paper Lanterns", "show", "tvdb://8201", None)
     items = {1: a, 2: b, 3: c, 4: d}
-    w = SimpleNamespace(a=a, b=b, c=c, d=d, posts=[], gets=0, simkl_error=None)
+    w = SimpleNamespace(a=a, b=b, c=c, d=d, posts=[], gets=0, simkl_error=None, post_error=None)
+    w.items = items
 
     section = SimpleNamespace(key=1, title="Films", type="movie")
     show_section = SimpleNamespace(key=2, title="Shows", type="show")
@@ -53,12 +54,14 @@ def world(monkeypatch):
     plex.library.sections.return_value = [section, show_section]
     plex.fetchItem.side_effect = lambda key: items[key]
     w.plex = plex
-    monkeypatch.setattr(plex_utils, "get_cached_ratings", lambda p: {"1": {"1": 4.0, "2": 6.0}, "2": {}})
+    w.cached = {"1": {"1": 4.0, "2": 6.0}, "2": {}}
+    monkeypatch.setattr(plex_utils, "get_cached_ratings", lambda p: w.cached)
 
     library = {
         "imdb://tt9000001": a, "imdb://tt9000002": b, "imdb://tt9000003": c,
         "anidb://66001": d,
     }
+    w.library = library
     monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: library.get(g))
 
     simkl_rows = {
@@ -72,6 +75,8 @@ def world(monkeypatch):
         ],
     }
 
+    w.rows = simkl_rows
+
     def fake_request(method, endpoint, headers, **kwargs):
         resp = MagicMock(content=b"{}")
         if method == "GET":
@@ -80,6 +85,8 @@ def world(monkeypatch):
                 raise w.simkl_error
             resp.json.return_value = simkl_rows
         else:
+            if w.post_error:
+                raise w.post_error
             w.posts.append(kwargs["json"])
             resp.json.return_value = {}
         return resp
@@ -126,6 +133,69 @@ class TestSimklWins:
         su.sync_ratings_both(world.plex, {}, "simkl")
 
         world.a.rate.assert_not_called()
+
+
+class TestMatchingIsNotTooNarrow:
+    def test_an_anime_movie_is_matched_as_a_movie(self, world):
+        film = _plex_item(5, "Lantern Film", "movie", "imdb://tt9300001", 3.0)
+        world.items[5] = film
+        world.library["imdb://tt9300001"] = film
+        world.cached["1"]["5"] = 3.0
+        world.rows["anime"].append(
+            {"anime_type": "movie", "user_rating": 9, "show": {"title": "Lantern Film", "ids": {"imdb": "tt9300001"}}}
+        )
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        assert "tt9300001" not in _pushed_ids(world)
+        film.rate.assert_called_once_with(9.0)
+
+    def test_an_id_that_is_only_in_the_primary_guid_still_counts(self, world):
+        solo = _plex_item(6, "Salt Lines", "movie", "imdb://tt9400001", 5.0)
+        solo.guids = []
+        world.items[6] = solo
+        world.library["imdb://tt9400001"] = solo
+        world.cached["1"]["6"] = 5.0
+        world.rows["movies"].append(
+            {"user_rating": 8, "movie": {"title": "Salt Lines", "ids": {"imdb": "tt9400001"}}}
+        )
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        assert "tt9400001" not in _pushed_ids(world)
+        solo.rate.assert_called_once_with(8.0)
+
+    def test_a_simkl_rating_is_applied_through_any_shared_id(self, world):
+        show = _plex_item(7, "River Atlas", "show", "tvdb://8501", 2.0)
+        world.library["tvdb://8501"] = show
+        world.rows["shows"].append(
+            {"user_rating": 9, "show": {"title": "River Atlas", "ids": {"imdb": "tt9500001", "tvdb": "8501"}}}
+        )
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        show.rate.assert_called_once_with(9.0)
+
+    def test_an_id_shared_with_a_title_of_the_other_type_is_not_rated(self, world):
+        other = _plex_item(8, "Glass Orchard", "show", "tmdb://5501", None)
+        world.library["tmdb://5501"] = other
+        world.rows["movies"].append(
+            {"user_rating": 9, "movie": {"title": "Salt Lines", "ids": {"tmdb": "5501"}}}
+        )
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        other.rate.assert_not_called()
+
+
+class TestAFailedPushDoesNotBlockTheImport:
+    @pytest.mark.parametrize("winner", ["simkl", "plex"])
+    def test_simkl_ratings_still_reach_plex(self, world, winner):
+        world.post_error = RuntimeError("push failed")
+
+        su.sync_ratings_both(world.plex, {}, winner)
+
+        world.c.rate.assert_called_once_with(7.0)
 
 
 class TestPlexWins:
