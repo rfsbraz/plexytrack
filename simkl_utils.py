@@ -35,6 +35,10 @@ AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 # Snapshot of the last ``/sync/activities`` payload seen during a sync, used to
 # skip Simkl -> Plex pulls when a category has not changed.
 ACTIVITIES_FILE = os.path.join(STATE_DIR, "simkl_activities.json")
+# Which side wins when the Plex and Simkl ratings for a title differ.
+RATINGS_WINNER_SIMKL = "simkl"
+RATINGS_WINNER_PLEX = "plex"
+RATINGS_WINNERS = (RATINGS_WINNER_SIMKL, RATINGS_WINNER_PLEX)
 SIMKL_LIST_STATUSES = {"plantowatch", "watching", "completed", "hold", "dropped"}
 
 
@@ -1473,9 +1477,34 @@ def update_simkl_for_managed_user(headers: dict, movies: list, episodes: list) -
                 synced_movies, synced_episodes)
 
 
-def sync_simkl_ratings(plex, headers):
-    """Sync movie and show ratings from Plex to Simkl."""
+def _simkl_rating_index(ratings: List[dict]) -> Dict[str, int]:
+    """Map typed id tokens to the rating Simkl holds for the title."""
+    index: Dict[str, int] = {}
+    for item in ratings:
+        if item.get("rating") is None:
+            continue
+        for token in _id_tokens(item.get("ids") or {}, item["type"]):
+            index[token] = item["rating"]
+    return index
+
+
+def _simkl_differs(item, rating, simkl_index: Dict[str, int]) -> bool:
+    """True if Simkl rates the Plex item with a different score."""
+    for token in _plex_id_tokens(item):
+        if token in simkl_index:
+            return simkl_index[token] != int(round(float(rating)))
+    return False
+
+
+def sync_simkl_ratings(plex, headers, simkl_ratings: Optional[List[dict]] = None):
+    """Sync movie and show ratings from Plex to Simkl.
+
+    When ``simkl_ratings`` is given, a Plex rating is not pushed for a title
+    that Simkl already rates differently.
+    """
     from plex_utils import get_cached_ratings
+
+    simkl_index = _simkl_rating_index(simkl_ratings) if simkl_ratings is not None else None
 
     movies: List[dict] = []
     shows: List[dict] = []
@@ -1501,6 +1530,8 @@ def sync_simkl_ratings(plex, headers):
             for rating_key, rating in section_ratings.items():
                 try:
                     item = plex.fetchItem(int(rating_key))
+                    if simkl_index is not None and _simkl_differs(item, rating, simkl_index):
+                        continue
                     guid = best_guid(item)
                     obj: Dict[str, Union[str, int, dict]] = {
                         "title": item.title,
@@ -1524,6 +1555,8 @@ def sync_simkl_ratings(plex, headers):
                     item = plex.fetchItem(int(rating_key))
                     if item.type != "show":
                         continue  # Simkl does not support rating seasons or episodes
+                    if simkl_index is not None and _simkl_differs(item, rating, simkl_index):
+                        continue
                     guid = best_guid(item)
                     obj: Dict[str, Union[str, int, dict]] = {
                         "title": item.title,
@@ -1558,13 +1591,15 @@ def sync_simkl_ratings(plex, headers):
         logger.info("No Plex ratings to sync")
 
 
-def fetch_simkl_ratings(headers) -> List[dict]:
-    """Return all ratings from Simkl."""
+def fetch_simkl_ratings(headers, strict: bool = False) -> List[dict]:
+    """Return all ratings from Simkl. With ``strict`` a failed read raises."""
     try:
         resp = simkl_request("GET", "/sync/ratings", headers)
         data = resp.json() if resp.content else {}
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to fetch ratings from Simkl: %s", exc)
+        if strict:
+            raise
         return []
 
     # Each row is a watchlist entry: the score is user_rating (null when unrated)
@@ -1579,9 +1614,26 @@ def fetch_simkl_ratings(headers) -> List[dict]:
     return items
 
 
-def apply_simkl_ratings(plex, headers):
-    """Apply ratings from Simkl to matching Plex items."""
-    ratings = fetch_simkl_ratings(headers)
+def _plex_user_rating(item) -> Optional[float]:
+    value = getattr(item, "userRating", None)
+    return float(value) if isinstance(value, (int, float)) and value else None
+
+
+def apply_simkl_ratings(
+    plex,
+    headers,
+    ratings: Optional[List[dict]] = None,
+    *,
+    keep_plex: bool = False,
+    only_differing: bool = False,
+):
+    """Apply ratings from Simkl to matching Plex items.
+
+    ``keep_plex`` leaves items that Plex already rates alone.
+    ``only_differing`` skips items whose Plex rating already matches.
+    """
+    if ratings is None:
+        ratings = fetch_simkl_ratings(headers)
     count = 0
     for item in ratings:
         ids = item.get("ids", {})
@@ -1605,6 +1657,12 @@ def apply_simkl_ratings(plex, headers):
         if not plex_item:
             continue
 
+        current = _plex_user_rating(plex_item)
+        if keep_plex and current is not None:
+            continue
+        if only_differing and current == float(rating):
+            continue
+
         try:
             plex_item.rate(float(rating))
             count += 1
@@ -1613,3 +1671,25 @@ def apply_simkl_ratings(plex, headers):
 
     if count:
         logger.info("Applied %d ratings from Simkl to Plex", count)
+
+
+def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
+    """Two-way ratings sync where ``winner`` decides a conflict.
+
+    Simkl wins: Simkl is read first, a Plex rating is not pushed for a title
+    Simkl rates differently, and Simkl's rating goes to Plex. Plex wins: Plex
+    ratings are pushed and Simkl never overwrites a rating Plex already has.
+    A title rated on only one side reaches the other side either way.
+    """
+    if winner == RATINGS_WINNER_PLEX:
+        sync_simkl_ratings(plex, headers)
+        if simkl_changed:
+            apply_simkl_ratings(plex, headers, keep_plex=True)
+        return
+    try:
+        simkl_ratings = fetch_simkl_ratings(headers, strict=True)
+    except Exception:  # noqa: BLE001
+        logger.error("Ratings sync skipped: Simkl ratings could not be read")
+        return
+    sync_simkl_ratings(plex, headers, simkl_ratings=simkl_ratings)
+    apply_simkl_ratings(plex, headers, simkl_ratings, only_differing=True)

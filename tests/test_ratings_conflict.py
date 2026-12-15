@@ -1,0 +1,256 @@
+"""Which side wins when the Plex and Simkl ratings for a title differ.
+
+Only matters in the bidirectional ratings mode. Default: Simkl wins. All titles
+here are made up.
+"""
+
+import json
+import os
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+_TMP = tempfile.mkdtemp(prefix="simklarr_ratings_conflict_")
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
+os.makedirs(os.environ["SIMKLARR_CONFIG_DIR"], exist_ok=True)
+os.makedirs(os.environ["SIMKLARR_STATE_DIR"], exist_ok=True)
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest  # noqa: E402
+
+import app  # noqa: E402
+import plex_utils  # noqa: E402
+import simkl_utils as su  # noqa: E402
+
+ENV = "SIMKLARR_RATINGS_CONFLICT_WINNER"
+LEGACY_ENV = "PLEXYTRACK_RATINGS_CONFLICT_WINNER"
+
+
+def _plex_item(key, title, kind, guid, rating):
+    return SimpleNamespace(
+        ratingKey=key, title=title, year=2020, type=kind, guid=guid,
+        guids=[SimpleNamespace(id=guid)], userRating=rating, rate=MagicMock(),
+    )
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """Plex has A (4, Simkl says 8), B (6, only Plex) and C (unrated, Simkl says 7).
+    Simkl also has an anime D (10) that Plex does not rate."""
+    a = _plex_item(1, "Moonfall Harbor", "movie", "imdb://tt9000001", 4.0)
+    b = _plex_item(2, "Quiet Engines", "movie", "imdb://tt9000002", 6.0)
+    c = _plex_item(3, "Paper Kites", "movie", "imdb://tt9000003", None)
+    d = _plex_item(4, "Paper Lanterns", "show", "tvdb://8201", None)
+    items = {1: a, 2: b, 3: c, 4: d}
+    w = SimpleNamespace(a=a, b=b, c=c, d=d, posts=[], gets=0, simkl_error=None)
+
+    section = SimpleNamespace(key=1, title="Films", type="movie")
+    show_section = SimpleNamespace(key=2, title="Shows", type="show")
+    plex = MagicMock()
+    plex.library.sections.return_value = [section, show_section]
+    plex.fetchItem.side_effect = lambda key: items[key]
+    w.plex = plex
+    monkeypatch.setattr(plex_utils, "get_cached_ratings", lambda p: {"1": {"1": 4.0, "2": 6.0}, "2": {}})
+
+    library = {
+        "imdb://tt9000001": a, "imdb://tt9000002": b, "imdb://tt9000003": c,
+        "anidb://66001": d,
+    }
+    monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: library.get(g))
+
+    simkl_rows = {
+        "movies": [
+            {"user_rating": 8, "status": "completed", "movie": {"title": "Moonfall Harbor", "ids": {"imdb": "tt9000001"}}},
+            {"user_rating": 7, "status": "completed", "movie": {"title": "Paper Kites", "ids": {"imdb": "tt9000003"}}},
+        ],
+        "shows": [],
+        "anime": [
+            {"user_rating": 10, "status": "completed", "show": {"title": "Paper Lanterns", "ids": {"mal": "77001", "anidb": "66001"}}},
+        ],
+    }
+
+    def fake_request(method, endpoint, headers, **kwargs):
+        resp = MagicMock(content=b"{}")
+        if method == "GET":
+            w.gets += 1
+            if w.simkl_error:
+                raise w.simkl_error
+            resp.json.return_value = simkl_rows
+        else:
+            w.posts.append(kwargs["json"])
+            resp.json.return_value = {}
+        return resp
+
+    monkeypatch.setattr(su, "simkl_request", fake_request)
+    return w
+
+
+def _pushed_ids(world):
+    return sorted(m["ids"]["imdb"] for p in world.posts for m in p.get("movies", []))
+
+
+class TestSimklWins:
+    def test_a_conflict_is_not_pushed_and_simkl_rating_goes_to_plex(self, world):
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        assert "tt9000001" not in _pushed_ids(world)
+        world.a.rate.assert_called_once_with(8.0)
+
+    def test_a_title_rated_only_on_plex_is_pushed(self, world):
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        assert _pushed_ids(world) == ["tt9000002"]
+        world.b.rate.assert_not_called()
+
+    def test_titles_rated_only_on_simkl_reach_plex_including_anime(self, world):
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        world.c.rate.assert_called_once_with(7.0)
+        world.d.rate.assert_called_once_with(10.0)
+
+    def test_a_failed_simkl_read_pushes_and_rates_nothing(self, world):
+        world.simkl_error = RuntimeError("down")
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        assert world.posts == []
+        for item in (world.a, world.b, world.c, world.d):
+            item.rate.assert_not_called()
+
+    def test_ratings_that_already_match_are_not_rewritten(self, world):
+        world.a.userRating = 8.0
+
+        su.sync_ratings_both(world.plex, {}, "simkl")
+
+        world.a.rate.assert_not_called()
+
+
+class TestPlexWins:
+    def test_a_conflict_is_pushed_and_plex_is_not_overwritten(self, world):
+        su.sync_ratings_both(world.plex, {}, "plex")
+
+        assert _pushed_ids(world) == ["tt9000001", "tt9000002"]
+        world.a.rate.assert_not_called()
+
+    def test_titles_rated_only_on_simkl_reach_plex(self, world):
+        su.sync_ratings_both(world.plex, {}, "plex")
+
+        world.c.rate.assert_called_once_with(7.0)
+        world.d.rate.assert_called_once_with(10.0)
+
+    def test_simkl_is_not_read_when_nothing_changed_there(self, world):
+        su.sync_ratings_both(world.plex, {}, "plex", simkl_changed=False)
+
+        assert world.gets == 0
+        world.c.rate.assert_not_called()
+        assert _pushed_ids(world) == ["tt9000001", "tt9000002"]
+
+
+class TestOneDirectionIsUnchanged:
+    def _run(self, monkeypatch, direction, owner=True, changed=True):
+        calls = []
+        monkeypatch.setattr(app, "SYNC_RATINGS", True)
+        monkeypatch.setattr(app, "RATINGS_SYNC_DIRECTION", direction)
+        monkeypatch.setattr(app, "sync_simkl_ratings", lambda *a, **k: calls.append("push"))
+        monkeypatch.setattr(app, "apply_simkl_ratings", lambda *a, **k: calls.append(("apply", k)))
+        monkeypatch.setattr(app, "sync_ratings_both", lambda *a, **k: calls.append("both"))
+        monkeypatch.setattr(app, "has_simkl_category_changed", lambda key, acts: (changed, None))
+        app._sync_ratings(MagicMock(), {}, {"is_owner": owner}, {})
+        return calls
+
+    def test_plex_to_simkl_only_pushes(self, monkeypatch):
+        assert self._run(monkeypatch, app.DIRECTION_PLEX_TO_SERVICE) == ["push"]
+
+    def test_simkl_to_plex_only_applies_and_ignores_the_setting(self, monkeypatch):
+        monkeypatch.setattr(app, "RATINGS_CONFLICT_WINNER", "plex")
+        calls = self._run(monkeypatch, app.DIRECTION_SERVICE_TO_PLEX)
+        assert calls == [("apply", {})]
+
+    def test_simkl_to_plex_skips_when_nothing_changed(self, monkeypatch):
+        assert self._run(monkeypatch, app.DIRECTION_SERVICE_TO_PLEX, changed=False) == []
+
+    def test_both_uses_the_conflict_setting(self, monkeypatch):
+        monkeypatch.setattr(app, "RATINGS_CONFLICT_WINNER", "plex")
+        seen = []
+        monkeypatch.setattr(app, "sync_ratings_both", lambda plex, headers, winner, **k: seen.append((winner, k)))
+        monkeypatch.setattr(app, "has_simkl_category_changed", lambda key, acts: (False, None))
+        monkeypatch.setattr(app, "SYNC_RATINGS", True)
+        monkeypatch.setattr(app, "RATINGS_SYNC_DIRECTION", app.DIRECTION_BOTH)
+
+        app._sync_ratings(MagicMock(), {}, {"is_owner": True}, {})
+
+        assert seen == [("plex", {"simkl_changed": False})]
+
+    def test_both_for_a_managed_user_still_only_pushes(self, monkeypatch):
+        assert self._run(monkeypatch, app.DIRECTION_BOTH, owner=False) == ["push"]
+
+
+class TestSetting:
+    def _load(self, monkeypatch, tmp_path, data, start="simkl"):
+        settings = tmp_path / "settings.json"
+        settings.write_text(json.dumps(data))
+        monkeypatch.setattr(app, "SETTINGS_FILE", str(settings))
+        monkeypatch.setattr(app, "RATINGS_CONFLICT_WINNER", start)
+        app.load_settings()
+        return settings
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        monkeypatch.delenv(ENV, raising=False)
+        monkeypatch.delenv(LEGACY_ENV, raising=False)
+
+    def test_default_is_simkl(self):
+        assert app.RATINGS_CONFLICT_WINNER == "simkl"
+
+    def test_an_old_settings_file_without_the_key_loads_with_the_default(self, monkeypatch, tmp_path):
+        self._load(monkeypatch, tmp_path, {"minutes": 30, "ratings": True, "ratings_direction": "both"})
+
+        assert app.RATINGS_CONFLICT_WINNER == "simkl"
+        assert app.SYNC_INTERVAL_MINUTES == 30
+        assert app.RATINGS_SYNC_DIRECTION == "both"
+
+    def test_the_file_value_is_used_without_the_env_var(self, monkeypatch, tmp_path):
+        self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "plex"})
+        assert app.RATINGS_CONFLICT_WINNER == "plex"
+
+    def test_env_wins_over_the_file(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(ENV, "plex")
+        self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "simkl"})
+        assert app.RATINGS_CONFLICT_WINNER == "plex"
+
+    def test_the_old_prefix_works_as_a_fallback(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(LEGACY_ENV, "plex")
+        self._load(monkeypatch, tmp_path, {})
+        assert app.RATINGS_CONFLICT_WINNER == "plex"
+
+    @pytest.mark.parametrize("raw", ["both", "", None, 1, [], "Plex wins"])
+    def test_an_invalid_file_value_keeps_the_default(self, monkeypatch, tmp_path, raw):
+        self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": raw})
+        assert app.RATINGS_CONFLICT_WINNER == "simkl"
+
+    def test_the_value_is_case_insensitive(self, monkeypatch, tmp_path):
+        self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": " Plex "})
+        assert app.RATINGS_CONFLICT_WINNER == "plex"
+
+    def test_an_invalid_env_value_means_the_default(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(ENV, "banana")
+        self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "plex"})
+        assert app.RATINGS_CONFLICT_WINNER == "simkl"
+
+    def test_a_ui_save_writes_the_value_without_the_env_var(self, monkeypatch, tmp_path):
+        settings = self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "plex"})
+
+        app.save_settings()
+
+        assert json.loads(settings.read_text())["ratings_conflict_winner"] == "plex"
+
+    def test_a_ui_save_does_not_write_the_env_value(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(ENV, "plex")
+        settings = self._load(monkeypatch, tmp_path, {})
+
+        app.save_settings()
+
+        assert "ratings_conflict_winner" not in json.loads(settings.read_text())

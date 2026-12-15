@@ -135,6 +135,7 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 | `SIMKLARR_HSTS_MAX_AGE` | `31536000` | HSTS max-age in seconds. |
 | `SIMKLARR_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `SIMKLARR_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
+| `SIMKLARR_RATINGS_CONFLICT_WINNER` | `simkl` | Which side wins when a title has a different Plex and Simkl rating in Bidirectional ratings mode: `simkl` or `plex`. Also settable as `ratings_conflict_winner` in `settings.json`. The env var wins. |
 
 ## Quick Start
 
@@ -408,6 +409,13 @@ Owner users can choose how each supported sync type flows between Plex and the s
 - **Bidirectional** – changes are mirrored both ways.
 - **Plex → Simkl** – only send data from Plex to Simkl.
 - **Simkl → Plex** – only import data from Simkl into Plex.
+
+**Ratings conflicts.** In Bidirectional ratings mode, a title can have a different rating on each side. `SIMKLARR_RATINGS_CONFLICT_WINNER` (or `"ratings_conflict_winner": "plex"` in `settings.json`, with the env var winning) decides which side wins. A title rated on only one side is copied to the other side under either value, and the one-way modes ignore the setting.
+
+- `simkl` (default): Simkl ratings are read first. A Plex rating is not pushed for a title that Simkl rates differently, and the Simkl rating is written to Plex. If Simkl cannot be read, ratings are skipped for that run.
+- `plex`: Plex ratings are pushed to Simkl, and a Simkl rating never overwrites one Plex already has.
+
+This changes Bidirectional behaviour for existing setups. Before, Plex ratings were always pushed first, so Plex effectively won. Set `SIMKLARR_RATINGS_CONFLICT_WINNER=plex` to keep that. With `simkl`, Simklarr reads your Simkl ratings on every run, not only when they changed.
 
 Managed users always use the Plex → service direction.
 
