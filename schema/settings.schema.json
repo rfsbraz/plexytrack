@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/rfsbraz/simklarr/main/schema/settings.schema.json",
+  "title": "Simklarr settings.json",
+  "description": "Sync settings that Simklarr keeps in <config dir>/settings.json. Every key is optional and a missing key keeps its default. Keys that are not listed here are ignored by Simklarr.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "direction": {
+      "type": "string",
+      "enum": [
+        "both",
+        "plex_to_service",
+        "service_to_plex"
+      ],
+      "default": "both",
+      "description": "both syncs each way, plex_to_service only sends Plex data to Simkl, service_to_plex only brings Simkl data into Plex."
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional. Point it at this schema so editors can check the file."
+    },
+    "minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 60,
+      "description": "Minutes between scheduled syncs."
+    },
+    "watched": {
+      "type": "boolean",
+      "default": true,
+      "description": "Send Plex watch history to Simkl."
+    },
+    "ratings": {
+      "type": "boolean",
+      "default": true,
+      "description": "Sync ratings."
+    },
+    "watchlists": {
+      "type": "boolean",
+      "default": false,
+      "description": "Sync the Plex watchlist with the Simkl plan-to-watch list."
+    },
+    "collection": {
+      "type": "boolean",
+      "default": false,
+      "description": "Add Plex library titles that Simkl does not track to Simkl plan-to-watch (Plex to Simkl only)."
+    },
+    "liked_lists": {
+      "type": "boolean",
+      "default": false,
+      "description": "Not supported for Simkl. Kept so the UI value round-trips."
+    },
+    "playback": {
+      "type": "boolean",
+      "default": false,
+      "description": "Mirror in-progress resume points (continue watching)."
+    },
+    "recommendations": {
+      "type": "boolean",
+      "default": false,
+      "description": "Create Plex collections from Simkl trending titles."
+    },
+    "live_sync": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run a sync when Plex calls the /webhook endpoint."
+    },
+    "history_direction": {
+      "$ref": "#/$defs/direction",
+      "description": "Direction for watch history.",
+      "default": "both"
+    },
+    "ratings_direction": {
+      "$ref": "#/$defs/direction",
+      "description": "Direction for ratings.",
+      "default": "both"
+    },
+    "watchlists_direction": {
+      "$ref": "#/$defs/direction",
+      "description": "Direction for the watchlist.",
+      "default": "both"
+    },
+    "collection_direction": {
+      "$ref": "#/$defs/direction",
+      "description": "Direction for the collection.",
+      "default": "both"
+    },
+    "lists_direction": {
+      "$ref": "#/$defs/direction",
+      "description": "Direction for lists. Lists are not synced with Simkl.",
+      "default": "both"
+    },
+    "watchlist_conflict_resolution": {
+      "type": "string",
+      "enum": [
+        "last_wins",
+        "additive_only",
+        "manual"
+      ],
+      "default": "last_wins",
+      "description": "Saved and loaded, but no sync reads it yet."
+    },
+    "watchlist_removal_enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Saved and loaded, but no sync reads it yet."
+    },
+    "redirect_uris": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Simkl OAuth redirect URIs saved from the Settings page.",
+      "properties": {
+        "simkl": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "saved": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
+            },
+            "active": {
+              "type": "string",
+              "default": ""
+            }
+          }
+        }
+      }
+    }
+  }
+}
