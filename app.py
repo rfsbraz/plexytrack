@@ -202,7 +202,7 @@ logging.getLogger("werkzeug").setLevel(logging.WARNING)
 # APPLICATION INFO
 # --------------------------------------------------------------------------- #
 APP_NAME = "Simklarr"
-APP_VERSION = "v0.5.7"  # x-release-please-version
+APP_VERSION = "v0.6.0"  # x-release-please-version
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
 
 # --------------------------------------------------------------------------- #
