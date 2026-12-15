@@ -36,6 +36,11 @@ AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 # skip Simkl -> Plex pulls when a category has not changed.
 ACTIVITIES_FILE = os.path.join(STATE_DIR, "simkl_activities.json")
 WATCHLIST_SNAPSHOT_FILE = os.path.join(STATE_DIR, "simkl_watchlist_snapshot.json")
+# Removal sync pauses when one run would remove more than this many titles, or
+# more than this share of the saved titles (only checked from three removals).
+MAX_REMOVALS_PER_RUN = 10
+MAX_REMOVAL_SHARE = 0.25
+MIN_REMOVALS_FOR_SHARE_CHECK = 3
 SIMKL_LIST_STATUSES = {"plantowatch", "watching", "completed", "hold", "dropped"}
 
 
@@ -240,11 +245,11 @@ def remove_items_from_simkl_list(
 ) -> dict:
     """Take plan-to-watch titles off Simkl with ``/sync/history/remove``.
 
-    Simkl has no other call that removes a title from a list. Sent with ids
-    only (no seasons or episodes) it removes the title from the library, which
-    for a plan-to-watch title is the list entry. Callers must only pass titles
-    they just read as plan-to-watch with no watch activity, because the same
-    call would also delete any watch history.
+    Simkl documents this call only as undoing watched marks, and has no
+    documented call that removes a plan-to-watch title. It is used here on the
+    assumption that, sent with ids only, it also drops the list entry. Callers
+    must only pass titles they just read as plan-to-watch with no watch
+    activity or rating, because the same call deletes watch history.
     """
     payload: Dict[str, list] = {}
     for key, items in (("movies", movies), ("shows", shows)):
@@ -518,7 +523,28 @@ def _plex_title_watched(plex, guid: str) -> bool:
 
 
 def _simkl_has_watch_activity(entry: dict) -> bool:
-    return bool(entry.get("last_watched_at")) or (entry.get("watched_episodes_count") or 0) > 0
+    """True if the entry was watched at all (any episode) or has a user rating."""
+    if entry.get("last_watched_at") or entry.get("user_rating"):
+        return True
+    if (entry.get("watched_episodes_count") or 0) > 0:
+        return True
+    return any(
+        ep.get("watched_at")
+        for season in entry.get("seasons") or []
+        for ep in season.get("episodes") or []
+    )
+
+
+def _not_found_tokens(response) -> set:
+    """Id tokens of the titles Simkl could not match in an add-to-list response."""
+    tokens: set = set()
+    not_found = response.get("not_found") if isinstance(response, dict) else None
+    for kind, entries in (not_found or {}).items():
+        media_type = "movie" if kind == "movies" else "show"
+        for entry in entries if isinstance(entries, list) else []:
+            ids = entry.get("ids") or (entry.get(media_type) or {}).get("ids") or {}
+            tokens |= _id_tokens(ids, media_type)
+    return tokens
 
 
 def _apply_watchlist_removals(
@@ -561,6 +587,18 @@ def _apply_watchlist_removals(
             if direction in ("both", "service_to_plex"):
                 skip_simkl_add.add(guid)
                 from_plex.append((guid, item, title))
+
+    total = len(from_simkl) + len(from_plex)
+    if total > MAX_REMOVALS_PER_RUN or (
+        total >= MIN_REMOVALS_FOR_SHARE_CHECK and total > MAX_REMOVAL_SHARE * len(snapshot)
+    ):
+        logger.warning(
+            "Watchlist removal sync would remove %d of %d saved titles. That is more than "
+            "expected, so no removals were made this run. Check both lists.",
+            total, len(snapshot),
+        )
+        retry.extend(t for _, _, t in from_simkl + from_plex)
+        return skip_simkl_add, skip_plex_add, retry
 
     if from_simkl:
         movies = [{"ids": e["ids"]} for _, e, _ in from_simkl if e["type"] == "movie"]
@@ -693,13 +731,17 @@ def sync_watchlist_plex_simkl(
                 continue
             added_simkl_sets.append(_plex_id_tokens(item))
         if movies or shows:
-            add_items_to_simkl_list(
+            response = add_items_to_simkl_list(
                 headers,
                 movies=movies or None,
                 shows=shows or None,
                 target_list="plantowatch",
             )
             added_to_simkl = len(movies) + len(shows)
+            # Only titles Simkl accepted go in the snapshot. A title it could
+            # not find is not on Simkl, so a later run would remove it from Plex.
+            unmatched = _not_found_tokens(response)
+            added_simkl_sets = [t for t in added_simkl_sets if not t & unmatched]
 
     # Simkl plan-to-watch -> Plex Discover
     if direction in ("both", "service_to_plex"):

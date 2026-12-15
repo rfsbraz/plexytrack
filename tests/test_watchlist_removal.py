@@ -65,7 +65,10 @@ def world(monkeypatch, tmp_path):
     w.removed_from_simkl = []
     monkeypatch.setattr(su, "get_simkl_watchlist", lambda h: w.simkl)
     monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: w.library.get(g))
-    monkeypatch.setattr(su, "add_items_to_simkl_list", lambda *a, **k: w.added_to_simkl.append(k))
+    w.add_response = {}
+    monkeypatch.setattr(
+        su, "add_items_to_simkl_list", lambda *a, **k: w.added_to_simkl.append(k) or w.add_response
+    )
     monkeypatch.setattr(su, "remove_items_from_simkl_list", lambda *a, **k: w.removed_from_simkl.append(k))
     return w
 
@@ -348,3 +351,223 @@ class TestSetting:
         app.sync_watchlists_only()
 
         assert seen and seen[0]["remove"] is True
+
+
+def _movies(n, start=100):
+    """n made-up movies as (simkl entries, snapshot titles)."""
+    entries = [_simkl_movie(f"Test Film {i}", f"tt9{start + i:06d}") for i in range(n)]
+    titles = [[f"movie:imdb://tt9{start + i:06d}"] for i in range(n)]
+    return entries, titles
+
+
+class TestOnlyConfirmedAddsAreSnapshotted:
+    def test_a_not_found_title_is_not_saved_so_it_is_never_removed_from_plex(self, world):
+        world.plex.watchlist.return_value = [
+            _plex_item("Moonfall Harbor", "movie", "imdb://tt9000001"),
+            _plex_item("River Atlas", "show", "tmdb://9100"),
+        ]
+        world.simkl = {"movies": [], "shows": [_simkl_show("River Atlas", 9100)]}
+        world.add_response = {
+            "added": {"movies": 0, "shows": 0},
+            "not_found": {
+                "movies": [{"title": "Moonfall Harbor", "ids": {"imdb": "tt9000001"}}],
+                "shows": [],
+            },
+        }
+
+        _sync(world)
+        assert _saved(world) == [RIVER]
+
+        world.add_response = {}
+        _sync(world)
+        world.account.removeFromWatchlist.assert_not_called()
+
+    def test_an_accepted_add_is_saved(self, world):
+        world.plex.watchlist.return_value = [
+            _plex_item("Moonfall Harbor", "movie", "imdb://tt9000001"),
+            _plex_item("River Atlas", "show", "tmdb://9100"),
+        ]
+        world.simkl = {"movies": [], "shows": [_simkl_show("River Atlas", 9100)]}
+        world.add_response = {"added": {"movies": 1, "shows": 0}, "not_found": {"movies": [], "shows": []}}
+
+        _sync(world)
+
+        assert _saved(world) == [MOON, RIVER]
+
+
+class TestRatedAndEpisodeWatchedTitlesAreNotRemoved:
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"user_rating": 7},
+            {"seasons": [{"number": 1, "episodes": [{"number": 1, "watched_at": "2026-01-01T00:00:00Z"}]}]},
+        ],
+    )
+    def test_not_removed_from_simkl(self, world, extra):
+        _save(world, RIVER)
+        world.simkl = {
+            "movies": [_simkl_movie("Moonfall Harbor", "tt9000001")],
+            "shows": [_simkl_show("River Atlas", 9100, **extra)],
+        }
+        world.plex.watchlist.return_value = [_plex_item("Moonfall Harbor", "movie", "imdb://tt9000001")]
+
+        _sync(world)
+
+        assert world.removed_from_simkl == []
+
+
+class TestRemovalGate:
+    def test_snapshot_is_ignored_when_removal_is_off(self, world):
+        # A title in the snapshot is gone from Plex. A second title is on both
+        # lists so the empty-read guard does not hide the gate.
+        _save(world, MOON, RIVER)
+        before = world.snapshot.read_text()
+        world.simkl = {
+            "movies": [_simkl_movie("Moonfall Harbor", "tt9000001")],
+            "shows": [_simkl_show("River Atlas", 9100)],
+        }
+        world.plex.watchlist.return_value = [_plex_item("River Atlas", "show", "tmdb://9100")]
+
+        _sync(world, remove=False, direction="plex_to_service")
+
+        assert world.removed_from_simkl == []
+        world.account.removeFromWatchlist.assert_not_called()
+        assert world.snapshot.read_text() == before
+
+
+class TestMassRemovalGuard:
+    def _setup(self, world, n_gone, n_kept):
+        gone, gone_titles = _movies(n_gone, start=100)
+        kept, kept_titles = _movies(n_kept, start=500)
+        _save(world, *gone_titles, *kept_titles)
+        world.simkl = {"movies": gone + kept, "shows": []}
+        world.plex.watchlist.return_value = [
+            _plex_item(f"Test Film {i}", "movie", f"imdb://tt9{500 + i:06d}") for i in range(n_kept)
+        ]
+
+    def test_more_than_the_absolute_limit_removes_nothing(self, world, caplog):
+        self._setup(world, su.MAX_REMOVALS_PER_RUN + 1, 100)
+
+        _sync(world)
+
+        assert world.removed_from_simkl == []
+        world.account.addToWatchlist.assert_not_called()
+        assert "removals" in caplog.text.lower()
+        # The saved titles stay, so nothing is lost or re-added.
+        assert len(_saved(world)) == su.MAX_REMOVALS_PER_RUN + 1 + 100
+
+    def test_more_than_the_share_of_the_snapshot_removes_nothing(self, world):
+        self._setup(world, 3, 5)  # 3 of 8 is above 25 percent
+
+        _sync(world)
+
+        assert world.removed_from_simkl == []
+
+    def test_a_small_share_is_removed(self, world):
+        self._setup(world, 3, 17)  # 3 of 20 is 15 percent
+
+        _sync(world)
+
+        assert len(world.removed_from_simkl[0]["movies"]) == 3
+
+    def test_one_removal_from_a_tiny_list_is_not_blocked(self, world):
+        self._setup(world, 1, 2)
+
+        _sync(world)
+
+        assert len(world.removed_from_simkl[0]["movies"]) == 1
+
+    def test_the_guard_counts_removals_from_both_sides_together(self, world):
+        # 6 gone from Plex and 6 gone from Simkl: 12 in total.
+        gone_plex, gone_plex_titles = _movies(6, start=100)
+        kept, kept_titles = _movies(100, start=500)
+        _save(world, *gone_plex_titles, *kept_titles, *[[f"movie:imdb://tt9{900 + i:06d}"] for i in range(6)])
+        world.simkl = {"movies": gone_plex + kept, "shows": []}
+        world.plex.watchlist.return_value = [
+            _plex_item(f"Test Film {i}", "movie", f"imdb://tt9{500 + i:06d}") for i in range(100)
+        ] + [_plex_item(f"Other {i}", "movie", f"imdb://tt9{900 + i:06d}") for i in range(6)]
+
+        _sync(world)
+
+        assert world.removed_from_simkl == []
+        world.account.removeFromWatchlist.assert_not_called()
+
+
+class TestWatchlistJobLock:
+    def test_job_skips_while_a_sync_holds_the_lock(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(app, "sync_watchlists_only", lambda: calls.append(1))
+        assert app._sync_lock.acquire(blocking=False)
+        try:
+            app.sync_watchlists_job()
+        finally:
+            app._sync_lock.release()
+
+        assert calls == []
+
+    def test_job_runs_and_releases_the_lock(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(app, "sync_watchlists_only", lambda: calls.append(1))
+
+        app.sync_watchlists_job()
+
+        assert calls == [1]
+        assert app._sync_lock.acquire(blocking=False)
+        app._sync_lock.release()
+
+    def test_job_releases_the_lock_when_the_sync_crashes(self, monkeypatch):
+        def boom():
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(app, "sync_watchlists_only", boom)
+
+        app.sync_watchlists_job()
+
+        assert app._sync_lock.acquire(blocking=False)
+        app._sync_lock.release()
+
+
+class TestSettingPrecedenceAndParsing:
+    ENV = "SIMKLARR_WATCHLIST_REMOVAL_SYNC"
+
+    def _load(self, monkeypatch, tmp_path, file_data, start=False):
+        settings = tmp_path / "settings.json"
+        settings.write_text(json.dumps(file_data))
+        monkeypatch.setattr(app, "SETTINGS_FILE", str(settings))
+        monkeypatch.setattr(app, "WATCHLIST_REMOVAL_SYNC", start)
+        app.load_settings()
+        return settings
+
+    def test_env_true_wins_over_a_saved_false(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(self.ENV, "true")
+        self._load(monkeypatch, tmp_path, {"watchlist_removal_sync": False})
+        assert app.WATCHLIST_REMOVAL_SYNC is True
+
+    def test_env_false_wins_over_a_saved_true(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(self.ENV, "false")
+        self._load(monkeypatch, tmp_path, {"watchlist_removal_sync": True}, start=True)
+        assert app.WATCHLIST_REMOVAL_SYNC is False
+
+    def test_a_ui_save_does_not_write_the_env_value(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(self.ENV, "true")
+        settings = self._load(monkeypatch, tmp_path, {})
+
+        app.save_settings()
+
+        assert "watchlist_removal_sync" not in json.loads(settings.read_text())
+
+    def test_file_value_is_used_without_the_env_var(self, monkeypatch, tmp_path):
+        monkeypatch.delenv(self.ENV, raising=False)
+        monkeypatch.delenv("PLEXYTRACK_WATCHLIST_REMOVAL_SYNC", raising=False)
+        self._load(monkeypatch, tmp_path, {"watchlist_removal_sync": True})
+        assert app.WATCHLIST_REMOVAL_SYNC is True
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [("false", False), ("False", False), ("true", True), ("no", False), ("maybe", False), (0, False), (None, False), ([], False)],
+    )
+    def test_booleans_are_parsed_strictly(self, monkeypatch, tmp_path, raw, expected):
+        monkeypatch.delenv(self.ENV, raising=False)
+        monkeypatch.delenv("PLEXYTRACK_WATCHLIST_REMOVAL_SYNC", raising=False)
+        self._load(monkeypatch, tmp_path, {"watchlist_removal_sync": raw})
+        assert app.WATCHLIST_REMOVAL_SYNC is expected
