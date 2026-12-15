@@ -33,6 +33,8 @@ The recommended sync interval is **at least 60 minutes**. Shorter intervals gene
 
 - [Disclaimer](#disclaimer)
 - [Requirements](#requirements)
+- [Environment variable reference](#environment-variable-reference)
+- [Quick Start](#quick-start)
 - [Collections and watchlists](#collections-and-watchlists)
 - [Live sync](#live-sync)
 - [Exposing Simklarr to the internet](#exposing-simklarr-to-the-internet)
@@ -40,6 +42,7 @@ The recommended sync interval is **at least 60 minutes**. Shorter intervals gene
 - [Getting Simkl API credentials](#getting-simkl-api-credentials)
 - [Running on Unraid](#running-on-unraid)
 - [Running with Docker Compose](#running-with-docker-compose)
+- [Local development](#local-development)
 - [Screenshots](#screenshots)
 
 
@@ -103,37 +106,93 @@ The old `PLEXYTRACK_*` names (for example `PLEXYTRACK_CONFIG_DIR`) still work.
 When both are set, the `SIMKLARR_*` value wins. The container paths `/config`
 and `/state` are unchanged, so existing installs keep their data.
 
+Python dependencies are pinned in `pyproject.toml` and locked in `uv.lock`, so every build uses the same versions.
+
 The application uses `plexapi` version 4.15 or newer (but below 5).
 
 If you don't already have the Simkl credentials, please see the next sections on how to obtain them.
 
+## Environment variable reference
+
+Every variable is optional unless marked required. The credentials above (Plex, Trakt, Simkl) are listed in [Requirements](#requirements).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PLEXYTRACK_CONFIG_DIR` | `/config` | Where tokens, `settings.json` and credentials are stored. Must be a mounted volume. |
+| `PLEXYTRACK_STATE_DIR` | `/state` | Where sync state is stored. Must be a mounted volume. |
+| `PUID` | `1000` | User ID the app runs as. Ownership of `/config` and `/state` is set to it on start. |
+| `PGID` | `1000` | Group ID the app runs as. |
+| `TZ` | `Europe/Madrid` in the compose file | Timezone for log timestamps. |
+| `PLEX_VERIFY_SSL` | `false` | Set to `true` to verify the Plex server certificate. |
+| `FLASK_SECRET_KEY` | random on each start | Session signing key. Set it to keep sessions across restarts. |
+| `PLEXYTRACK_TRUSTED_PROXY_COUNT` | `0` | Number of reverse proxies in front of the app. |
+| `PLEXYTRACK_SECURE_COOKIES` | `false` | Mark session and CSRF cookies `Secure` (use with HTTPS). |
+| `PLEXYTRACK_ALLOWED_HOSTS` | unset | Comma-separated Host allowlist. |
+| `PLEXYTRACK_WEBHOOK_TOKEN` | unset | Shared secret required on `/webhook?token=...`. |
+| `PLEXYTRACK_MIN_PASSWORD_LENGTH` | `8` | Minimum length for new passwords. |
+| `PLEXYTRACK_MAX_UPLOAD_MB` | `32` | Maximum request body size, which limits backup restores. |
+| `PLEXYTRACK_HSTS` | `true` | Send HSTS on HTTPS responses. |
+| `PLEXYTRACK_HSTS_MAX_AGE` | `31536000` | HSTS max-age in seconds. |
+| `PLEXYTRACK_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `PLEXYTRACK_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
+
 ## Quick Start
 
-1. Install **Docker Desktop** (Windows/macOS) or `docker` and `docker-compose` (Linux).
-2. [Download](https://github.com/rfsbraz/simklarr) or clone this repository and open a terminal inside the folder.
-3. Create a file named `.env` and paste your Plex and Simkl details as shown below:
+Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
+
+> **Note:** the image is published with each release, and the first release has not been made yet. Until it is, `ghcr.io/rfsbraz/simklarr:latest` does not exist. To run Simklarr now, build it yourself with `docker compose -f docker-compose-local.yml up --build`.
+
+1. Install Docker (Docker Desktop on Windows and macOS, Docker Engine on Linux).
+2. Create a folder with two subfolders, `config` and `state`, and a `.env` file next to them with your Plex and Simkl details:
 
    ```
    # Example .env
    PLEX_BASEURL=http://your-plex-ip:32400
    PLEX_TOKEN=your_plex_token
-   
+
    SIMKL_CLIENT_ID=YOUR_SIMKL_CLIENT_ID
    SIMKL_CLIENT_SECRET=YOUR_SIMKL_CLIENT_SECRET
-   
+
    # ...other variables...
    TZ=Europe/Madrid
    ```
 
-4. Start the application with:
+3. Start the container with `docker run`:
 
    ```
-   docker-compose up -d
+   docker run -d --name plexytrack --restart unless-stopped \
+     -p 5030:5030 --env-file .env \
+     -v "$(pwd)/config:/config" -v "$(pwd)/state:/state" \
+     ghcr.io/rfsbraz/simklarr:latest
    ```
 
-5. Open `http://localhost:5030` in your browser and follow the on‑screen steps to authorize Simkl and select the Plex user you want to sync.
+   Or with Docker Compose, using a `docker-compose.yml` in the same folder:
+
+   ```yaml
+   services:
+     simklarr:
+       image: ghcr.io/rfsbraz/simklarr:latest
+       restart: unless-stopped
+       ports:
+         - "5030:5030"
+       env_file: .env
+       volumes:
+         - ./config:/config
+         - ./state:/state
+   ```
+
+   ```
+   docker compose up -d
+   ```
+
+4. Open `http://localhost:5030` in your browser and follow the on-screen steps to authorize Simkl and select the Plex user you want to sync.
 
 Once configured, Simklarr will keep your libraries in sync on the schedule you choose.
+
+### Container notes
+
+- The app does not run as root. On start the container gives `PUID:PGID` (default `1000:1000`) ownership of `/config` and `/state` when they do not already have it, then drops to that user. Existing folders owned by root keep working. Set `PUID` and `PGID` to match the owner of your folders if you want them to stay that way. If you start the container with `--user`, it runs as that user and changes nothing.
+- The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `PLEXYTRACK_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
 
 ### Collections and watchlists
 
@@ -244,6 +303,8 @@ The template exposes the following fields. Fill them in directly from the Unraid
 
 > **Tip:** The **Simkl Redirect URI** field is hidden under **Advanced View** in the template. Leave them empty unless you need to override the auto-detected value (for example when accessing Simklarr through a reverse proxy).
 
+> **Permissions:** the template has two advanced variables, **PUID** and **PGID**, both `1000` by default. The container gives that user ownership of the config and state folders on start. Set them to `99` and `100` to keep the folders owned by Unraid's `nobody:users`.
+
 ### After installing
 
 1. Click **Apply** to create and start the container.
@@ -256,8 +317,8 @@ All OAuth tokens and settings are persisted in the **Config Directory** (`/mnt/u
 
 ## Running with Docker Compose
 
-1. Clone this repository.
-2. Create a `.env` file in the project root and define the variables listed above. Example:
+1. Clone this repository, or copy `docker-compose.yml` into an empty folder.
+2. Create a `.env` file next to it and define the variables listed above. Example:
 
 ```
 PLEX_BASEURL=http://your-plex-ip:32400
@@ -286,21 +347,21 @@ SIMKLARR_CONFIG_DIR=/config
 SIMKLARR_STATE_DIR=/state
 ```
 
-Make sure `config/` and `state/` folders exist next to the compose file so the
+Make sure `config/` and `state/` folders exist next to the compose file (see [Container notes](#container-notes) for `PUID` and `PGID`), so the
 container can persist its configuration and sync state.
 
 3. Start the application using Docker Compose. The default `docker-compose.yml`
    pulls the image from the GitHub Container Registry (`ghcr.io/rfsbraz/simklarr`):
 
 ```
-docker-compose up -d
+docker compose up -d
 ```
 
 If you prefer to build the image locally use the `docker-compose-local.yml`
 file:
 
 ```
-docker-compose -f docker-compose-local.yml up --build
+docker compose -f docker-compose-local.yml up --build
 ```
 
 4. Visit `http://localhost:5030` in your browser. You can adjust the sync interval on the page. Use **Sync Once** to run an immediate one-time sync—ideal for the initial sync of large libraries. Use **Schedule Sync** to set up a recurring job, and **Stop Sync** to immediately cancel any running or scheduled syncs.
@@ -308,6 +369,23 @@ docker-compose -f docker-compose-local.yml up --build
    A sync interval of **at least 60 minutes is recommended**. Shorter intervals are generally unnecessary, and you can even schedule the job every 24 hours to reduce the load on your server and the Simkl API.
 
 That's it! The container will continue to sync your Plex account with Simkl according to the interval you set.
+
+## Local development
+
+PlexyTrack needs Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+
+```
+uv sync                    # create .venv from uv.lock, including pytest
+uv run python -m pytest    # run the test suite
+```
+
+Dependencies are declared in `pyproject.toml` and locked in `uv.lock`. After changing either, run `uv lock` and then regenerate `requirements.txt`, which is kept for pip users and CI:
+
+```
+uv export --frozen --no-dev --no-hashes --no-emit-project --no-annotate -o requirements.txt
+```
+
+The app refuses to start unless `/config` and `/state` are mounted volumes, so run it in a container rather than with `python app.py`. To build and run your working tree, use `docker compose -f docker-compose-local.yml up --build`.
 
 ## Upgrade guide
 
