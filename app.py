@@ -223,10 +223,16 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _strict_choice(value, choices, default: str) -> str:
-    """Read one of ``choices`` (any case) from a setting. Anything else gives ``default``."""
+def _strict_choice(value, choices, default: str, source: str = "setting") -> str:
+    """Read one of ``choices`` (any case) from a setting. Anything else gives ``default``.
+
+    A value that is set but not a choice is logged, so a typo does not silently
+    change behaviour.
+    """
     if isinstance(value, str) and value.strip().lower() in choices:
         return value.strip().lower()
+    if value is not None:
+        logger.warning("Invalid %s %r, using %r. Valid values: %s", source, value, default, ", ".join(choices))
     return default
 
 
@@ -357,7 +363,9 @@ COLLECTION_SYNC_DIRECTION = DIRECTION_BOTH
 # in the bidirectional ratings mode. "simkl" (default) or "plex". Set it with
 # SIMKLARR_RATINGS_CONFLICT_WINNER or in settings.json. The env var wins.
 RATINGS_CONFLICT_WINNER_ENV = "SIMKLARR_RATINGS_CONFLICT_WINNER"
-RATINGS_CONFLICT_WINNER = _strict_choice(env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl")
+RATINGS_CONFLICT_WINNER = _strict_choice(
+    env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl", RATINGS_CONFLICT_WINNER_ENV
+)
 
 # Watchlist sync behavior
 WATCHLIST_CONFLICT_RESOLUTION = "last_wins"  # "last_wins" | "additive_only" | "manual"
@@ -873,11 +881,14 @@ def load_settings() -> None:
             WATCHLIST_REMOVAL_ENABLED = data.get("watchlist_removal_enabled", WATCHLIST_REMOVAL_ENABLED)
             if env_get(RATINGS_CONFLICT_WINNER_ENV) is not None:
                 RATINGS_CONFLICT_WINNER = _strict_choice(
-                    env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl"
+                    env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl", RATINGS_CONFLICT_WINNER_ENV
                 )
             else:
                 RATINGS_CONFLICT_WINNER = _strict_choice(
-                    data.get("ratings_conflict_winner"), RATINGS_WINNERS, RATINGS_CONFLICT_WINNER
+                    data.get("ratings_conflict_winner"),
+                    RATINGS_WINNERS,
+                    RATINGS_CONFLICT_WINNER,
+                    "ratings_conflict_winner in settings.json",
                 )
             # Redirect URIs
             stored_uris = data.get("redirect_uris")

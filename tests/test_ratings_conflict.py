@@ -189,6 +189,47 @@ class TestMatchingIsNotTooNarrow:
         other.rate.assert_not_called()
 
 
+class TestConflictCheckIsTypeAware:
+    """A movie and a show can share an id value. They are different titles."""
+
+    # The shared id sits in the Plex guids list next to an imdb guid, or only in the primary guid.
+    @pytest.fixture(params=["guids", "primary"])
+    def shape(self, request):
+        return request.param
+
+    def _push(self, world, shape, plex_kind, simkl_list, simkl_key):
+        ids = {"tmdb": "5501"}
+        item = _plex_item(9, "Salt Lines", plex_kind, "tmdb://5501", 4.0)
+        if shape == "primary":
+            item.guids = []
+        else:  # the preferred guid is an imdb one Simkl does not have
+            item.guids.insert(0, SimpleNamespace(id="imdb://tt9500001"))
+        world.items[9] = item
+        world.cached = {"1": {"9": 4.0}, "2": {}} if plex_kind == "movie" else {"1": {}, "2": {"9": 4.0}}
+        for rows in world.rows.values():
+            rows.clear()
+        world.rows[simkl_list].append(
+            {"user_rating": 8, "status": "completed", simkl_key: {"title": "Other Title", "ids": ids}}
+        )
+        su.sync_ratings_both(world.plex, {}, "simkl")
+        return [p for p in world.posts if p.get("movies") or p.get("shows")]
+
+    def test_a_show_is_pushed_when_simkl_rates_a_movie_with_the_same_id(self, world, shape):
+        pushed = self._push(world, shape, "show", "movies", "movie")
+
+        assert [s["rating"] for p in pushed for s in p.get("shows", [])] == [4]
+
+    def test_a_movie_is_pushed_when_simkl_rates_a_show_with_the_same_id(self, world, shape):
+        pushed = self._push(world, shape, "movie", "shows", "show")
+
+        assert [m["rating"] for p in pushed for m in p.get("movies", [])] == [4]
+
+    def test_a_movie_with_a_different_simkl_score_is_still_held_back(self, world, shape):
+        pushed = self._push(world, shape, "movie", "movies", "movie")
+
+        assert pushed == []
+
+
 class TestAFailedPushDoesNotBlockTheImport:
     @pytest.mark.parametrize("winner", ["simkl", "plex"])
     def test_simkl_ratings_still_reach_plex(self, world, winner):
@@ -326,6 +367,28 @@ class TestSetting:
         monkeypatch.setenv(ENV, "banana")
         self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "plex"})
         assert app.RATINGS_CONFLICT_WINNER == "simkl"
+
+    @pytest.mark.parametrize("env", [ENV, LEGACY_ENV])
+    def test_an_invalid_env_value_is_logged(self, monkeypatch, tmp_path, caplog, env):
+        monkeypatch.setenv(env, "banana")
+
+        with caplog.at_level("WARNING"):
+            self._load(monkeypatch, tmp_path, {})
+
+        assert any("banana" in r.getMessage() and "simkl" in r.getMessage() for r in caplog.records)
+
+    def test_an_invalid_file_value_is_logged(self, monkeypatch, tmp_path, caplog):
+        with caplog.at_level("WARNING"):
+            self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "banana"})
+
+        assert any("banana" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize("data", [{}, {"ratings_conflict_winner": "plex"}, {"ratings_conflict_winner": " Simkl "}])
+    def test_a_valid_or_missing_value_is_not_logged(self, monkeypatch, tmp_path, caplog, data):
+        with caplog.at_level("WARNING"):
+            self._load(monkeypatch, tmp_path, data)
+
+        assert not [r for r in caplog.records if "ratings_conflict_winner" in r.getMessage().lower() or "CONFLICT_WINNER" in r.getMessage()]
 
     def test_a_ui_save_writes_the_value_without_the_env_var(self, monkeypatch, tmp_path):
         settings = self._load(monkeypatch, tmp_path, {"ratings_conflict_winner": "plex"})

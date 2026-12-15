@@ -412,7 +412,7 @@ Owner users can choose how each supported sync type flows between Plex and the s
 
 **Ratings conflicts.** In Bidirectional ratings mode, a title can have a different rating on each side. `SIMKLARR_RATINGS_CONFLICT_WINNER` (or `"ratings_conflict_winner": "plex"` in `settings.json`, with the env var winning) decides which side wins. A title rated on only one side is copied to the other side under either value, and the one-way modes ignore the setting.
 
-- `simkl` (default): Simkl ratings are read first. A Plex rating is not pushed for a title that Simkl rates differently, and the Simkl rating is written to Plex. If Simkl cannot be read, ratings are skipped for that run.
+- `simkl` (default): Simkl ratings are read first. A Plex rating is not pushed for a title that Simkl rates differently, and the Simkl rating is written to Plex. A rating you change in Plex for a title Simkl rates differently is reverted to the Simkl value on the next run. If Simkl cannot be read, ratings are skipped for that run.
 - `plex`: Plex ratings are pushed to Simkl, and a Simkl rating never overwrites one Plex already has.
 
 This changes Bidirectional behaviour for existing setups. Before, Plex ratings were always pushed first, so Plex effectively won. Set `SIMKLARR_RATINGS_CONFLICT_WINNER=plex` to keep that. With `simkl`, Simklarr reads your Simkl ratings on every run, not only when they changed.
