@@ -346,6 +346,10 @@ COLLECTION_SYNC_DIRECTION = DIRECTION_BOTH
 # Watchlist sync behavior
 WATCHLIST_CONFLICT_RESOLUTION = "last_wins"  # "last_wins" | "additive_only" | "manual"
 WATCHLIST_REMOVAL_ENABLED = True
+# Pass removals on between the Plex watchlist and Simkl plan-to-watch. Off by
+# default. Can be switched on with SIMKLARR_WATCHLIST_REMOVAL_SYNC or in
+# settings.json. WATCHLIST_REMOVAL_ENABLED above is not used.
+WATCHLIST_REMOVAL_SYNC = _env_flag("SIMKLARR_WATCHLIST_REMOVAL_SYNC", False)
 
 # Redirect URI management – saved URIs and active selection per service
 REDIRECT_URIS = {
@@ -829,7 +833,7 @@ def load_settings() -> None:
     global SYNC_LIKED_LISTS, SYNC_WATCHLISTS, SYNC_PLAYBACK, SYNC_RECOMMENDATIONS, LIVE_SYNC
     global HISTORY_SYNC_DIRECTION, LISTS_SYNC_DIRECTION
     global WATCHLISTS_SYNC_DIRECTION, RATINGS_SYNC_DIRECTION, COLLECTION_SYNC_DIRECTION
-    global WATCHLIST_CONFLICT_RESOLUTION, WATCHLIST_REMOVAL_ENABLED
+    global WATCHLIST_CONFLICT_RESOLUTION, WATCHLIST_REMOVAL_ENABLED, WATCHLIST_REMOVAL_SYNC
     global REDIRECT_URIS
     if os.path.exists(SETTINGS_FILE):
         try:
@@ -855,6 +859,7 @@ def load_settings() -> None:
             )
             WATCHLIST_CONFLICT_RESOLUTION = data.get("watchlist_conflict_resolution", WATCHLIST_CONFLICT_RESOLUTION)
             WATCHLIST_REMOVAL_ENABLED = data.get("watchlist_removal_enabled", WATCHLIST_REMOVAL_ENABLED)
+            WATCHLIST_REMOVAL_SYNC = data.get("watchlist_removal_sync", WATCHLIST_REMOVAL_SYNC)
             # Redirect URIs
             stored_uris = data.get("redirect_uris")
             if stored_uris and isinstance(stored_uris, dict):
@@ -886,6 +891,7 @@ def save_settings() -> None:
         "collection_direction": COLLECTION_SYNC_DIRECTION,
         "watchlist_conflict_resolution": WATCHLIST_CONFLICT_RESOLUTION,
         "watchlist_removal_enabled": WATCHLIST_REMOVAL_ENABLED,
+        "watchlist_removal_sync": WATCHLIST_REMOVAL_SYNC,
         "redirect_uris": REDIRECT_URIS,
     }
     try:
@@ -1361,6 +1367,7 @@ def sync_watchlists_only():
             plex,
             simkl_headers,
             direction=WATCHLISTS_SYNC_DIRECTION,
+            remove=WATCHLIST_REMOVAL_SYNC,
         )
         logger.debug("Simkl watchlist sync completed successfully")
     except Exception as exc:  # noqa: BLE001
@@ -1687,7 +1694,8 @@ def _sync_inner():
             return
         try:
             sync_watchlist_plex_simkl(
-                sync_plex, headers, direction=WATCHLISTS_SYNC_DIRECTION
+                sync_plex, headers, direction=WATCHLISTS_SYNC_DIRECTION,
+                remove=WATCHLIST_REMOVAL_SYNC,
             )
         except Exception as exc:  # noqa: BLE001
             logger.error("Simkl watchlist sync failed: %s", exc)

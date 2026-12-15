@@ -39,7 +39,7 @@ class TestStandaloneSimkl:
         simkl_calls = []
         monkeypatch.setattr(
             "app.sync_watchlist_plex_simkl",
-            lambda plex, headers, *, direction=None: simkl_calls.append((plex, headers, direction)),
+            lambda plex, headers, *, direction=None, remove=False: simkl_calls.append((plex, headers, direction)),
         )
 
         app.sync_watchlists_only()

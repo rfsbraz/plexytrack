@@ -198,6 +198,10 @@ Once configured, Simklarr will keep your libraries in sync on the schedule you c
 
 **Collection** is a one-way Plex → Simkl library import. Movies and shows that are missing from Simkl are added to **Plan to Watch**; titles already present as watching, completed, on hold, dropped, or already planned are left unchanged. Simkl's public API does not currently allow apps to create or edit named [Custom Lists](https://api.simkl.org/guides/custom-lists), so Plex collection names cannot be recreated on Simkl and **Liked Lists** remains unavailable for this provider.
 
+**Watchlists** sync the Plex watchlist with Simkl Plan to Watch. Titles are added to the side that is missing them. Simkl titles can only go on the Plex watchlist when they are in your Plex library.
+
+Removals are off by default. Set `SIMKLARR_WATCHLIST_REMOVAL_SYNC=true` (or `"watchlist_removal_sync": true` in `settings.json`) to pass them on. After each run Simklarr saves the titles that are on both lists. On a later run, a saved title that is gone from one list is removed from the other. The first run after you turn it on only adds. A title that left because you watched it is never removed: Plex drops watched titles from its watchlist, and Simkl moves them to Watching or Completed. Removing from Simkl uses `/sync/history/remove` and only for titles that are still in Plan to Watch with no watch history. If either list comes back empty, Simklarr treats it as a failed read and removes nothing. The Watchlists direction setting still applies, so removals only go in the direction you picked.
+
 ### Live sync
 
 When **Live Sync** is enabled on the main page, Simklarr will start a
