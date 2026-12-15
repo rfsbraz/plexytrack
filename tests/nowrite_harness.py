@@ -197,7 +197,7 @@ def selftest():
         lambda: open(os.path.join(ROOT, "config", "auth.json"), "w"),
         lambda: os.replace(os.path.join(ROOT, "config", "a"), os.path.join(ROOT, "config", "b")),
         lambda: Path(ROOT, "state", "state.json").write_text("{}"),
-        lambda: socket.create_connection(("example.invalid", 80)),
+        lambda: socket.create_connection(("127.0.0.1", 9)),
     )
     for attempt in attempts:
         with contextlib.suppress(Exception):
