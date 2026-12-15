@@ -415,12 +415,12 @@ Simkl Collection is always one-way: **Plex → Simkl Plan to Watch**. Simkl Cust
 
 ## Screenshots
 
-Below are a few images of the Simklarr web interface.
+Below are a few images of the Simklarr web interface: Sync, Plex login, Settings (Security tab) and Tracker login.
 
 <p align="center">
-  <img src="screenshots/Screenshot%201.png" alt="Screenshot 1" width="400" />
-  <img src="screenshots/Screenshot%202.png" alt="Screenshot 2" width="400" />
+  <img src="screenshots/sync.png" alt="Sync page" width="400" />
+  <img src="screenshots/plex-login.png" alt="Plex login page" width="400" />
   <br />
-  <img src="screenshots/Screenshot%203.png" alt="Screenshot 3" width="400" />
-  <img src="screenshots/Screenshot%204.png" alt="Screenshot 4" width="400" />
+  <img src="screenshots/settings-security.png" alt="Settings page, Security tab" width="400" />
+  <img src="screenshots/tracker-login.png" alt="Tracker login page" width="400" />
 </p>
