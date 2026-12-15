@@ -113,3 +113,111 @@ def test_a_corrupt_marker_means_import(world):
     _run()
 
     assert len(calls) == 1
+
+
+class FakeSection:
+    type = "movie"
+
+    def __init__(self, items=None, error=None):
+        self._items, self._error = items or [], error
+
+    def all(self):
+        if self._error:
+            raise self._error
+        return self._items
+
+
+class FakePlex:
+    """A Plex server whose library listing works, comes back empty or raises."""
+
+    _count = 0
+
+    def __init__(self, sections=None, error=None):
+        FakePlex._count += 1
+        self.machineIdentifier = f"fake-plex-{FakePlex._count}"
+        self._sections, self._error = sections, error
+        self.library = self
+
+    def sections(self):
+        if self._error:
+            raise self._error
+        return self._sections
+
+
+def _movie(guid="imdb://tt9000001", fail=False):
+    item = MagicMock(guid=guid, type="movie")
+    item.guids = []
+    if fail:
+        item.rate.side_effect = RuntimeError("plex said no")
+    return item
+
+
+@pytest.fixture
+def simkl_has_one_rating(monkeypatch):
+    rows = [{"type": "movie", "ids": {"imdb": "tt9000001"}, "rating": 8}]
+    monkeypatch.setattr(su, "fetch_simkl_ratings", lambda headers, strict=False: rows)
+
+
+def _import_with(plex):
+    app._import_simkl_ratings(plex, {}, ACTIVITIES)
+
+
+class TestPlexFailuresDoNotMarkTheImportDone:
+    def test_an_unreadable_library_leaves_the_import_pending(self, world, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(app, "apply_simkl_ratings", su.apply_simkl_ratings)
+        _, _, marker = world
+
+        _import_with(FakePlex(error=RuntimeError("plex is down")))
+
+        assert not marker.exists()
+        assert su.ratings_import_pending()
+
+    def test_a_library_that_lists_no_sections_leaves_the_import_pending(self, world, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(app, "apply_simkl_ratings", su.apply_simkl_ratings)
+        _, _, marker = world
+
+        _import_with(FakePlex(sections=[]))
+
+        assert not marker.exists()
+
+    def test_a_section_that_cannot_be_read_leaves_the_import_pending(self, world, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(app, "apply_simkl_ratings", su.apply_simkl_ratings)
+        _, _, marker = world
+        sections = [FakeSection([_movie()]), FakeSection(error=RuntimeError("timeout"))]
+
+        _import_with(FakePlex(sections=sections))
+
+        assert not marker.exists()
+
+    def test_a_rate_call_that_raises_leaves_the_import_pending(self, world, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(app, "apply_simkl_ratings", su.apply_simkl_ratings)
+        _, _, marker = world
+
+        _import_with(FakePlex(sections=[FakeSection([_movie(fail=True)])]))
+
+        assert not marker.exists()
+
+    def test_a_healthy_plex_marks_the_import_done(self, world, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(app, "apply_simkl_ratings", su.apply_simkl_ratings)
+        _, _, marker = world
+        movie = _movie()
+
+        _import_with(FakePlex(sections=[FakeSection([movie])]))
+
+        movie.rate.assert_called_once_with(8.0)
+        assert json.loads(marker.read_text())["version"] == su.RATINGS_IMPORT_VERSION
+
+    def test_a_failed_rate_does_not_stop_the_other_ratings(self, simkl_has_one_rating, monkeypatch):
+        monkeypatch.setattr(
+            su,
+            "fetch_simkl_ratings",
+            lambda headers, strict=False: [
+                {"type": "movie", "ids": {"imdb": "tt9000001"}, "rating": 8},
+                {"type": "movie", "ids": {"imdb": "tt9000002"}, "rating": 6},
+            ],
+        )
+        bad, good = _movie(fail=True), _movie("imdb://tt9000002")
+
+        assert su.apply_simkl_ratings(FakePlex(sections=[FakeSection([bad, good])]), {}) is False
+
+        good.rate.assert_called_once_with(6.0)

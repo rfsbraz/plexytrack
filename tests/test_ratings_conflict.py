@@ -63,6 +63,7 @@ def world(monkeypatch):
     }
     w.library = library
     monkeypatch.setattr(su, "find_item_by_guid", lambda p, g: library.get(g))
+    monkeypatch.setattr(su, "refresh_guid_index", lambda p: library)
 
     simkl_rows = {
         "movies": [
