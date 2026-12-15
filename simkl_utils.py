@@ -656,7 +656,7 @@ def _find_discover_item(account, entry: dict, misses: Dict[str, float]):
                 continue
             if not str(md.get("guid", "")).startswith("plex://"):
                 continue
-            external = [g.get("id") for g in md.get("Guid") or []]
+            external = [g.get("id") for g in md.get("Guid") or [] if isinstance(g, dict)]
             if wanted not in external:
                 continue
             attrs = "".join(f'{k}="{html.escape(str(v))}" ' for k, v in md.items() if k != "Guid")
