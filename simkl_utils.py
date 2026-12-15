@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 import os
@@ -521,6 +522,46 @@ def _simkl_has_watch_activity(entry: dict) -> bool:
     return bool(entry.get("last_watched_at")) or (entry.get("watched_episodes_count") or 0) > 0
 
 
+def _find_discover_item(account, entry: dict):
+    """Find a title in the Plex metadata service by its imdb, tmdb or tvdb id.
+
+    Works for titles that are not in the user's library. Returns a movie or
+    show that ``addToWatchlist`` accepts, or ``None`` when nothing matches.
+    A 429 is raised so the caller can stop.
+    """
+    is_movie = entry["type"] == "movie"
+    for key in ("imdb", "tmdb", "tvdb"):
+        value = (entry["ids"] or {}).get(key)
+        if not value:
+            continue
+        wanted = f"{key}://{value}"
+        try:
+            data = account.query(
+                f"{account.METADATA}/library/metadata/matches",
+                headers={"Accept": "application/json"},
+                params={"type": 1 if is_movie else 2, "guid": wanted, "includeGuids": 1},
+            )
+        except BadRequest as exc:
+            if "(429)" in str(exc):
+                raise
+            logger.debug("Plex metadata lookup failed for %s: %s", wanted, exc)
+            continue
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Plex metadata lookup failed for %s: %s", wanted, exc)
+            continue
+        for md in (data.get("MediaContainer") or {}).get("Metadata") or []:
+            if md.get("type") != ("movie" if is_movie else "show"):
+                continue
+            if not str(md.get("guid", "")).startswith("plex://"):
+                continue
+            external = [g.get("id") for g in md.get("Guid") or []]
+            if external and wanted not in external:
+                continue
+            attrs = "".join(f'{k}="{html.escape(str(v))}" ' for k, v in md.items() if k != "Guid")
+            return account._manuallyLoadXML(f'<{"Video" if is_movie else "Directory"} {attrs}/>')
+    return None
+
+
 def _apply_watchlist_removals(
     plex, headers, snapshot, plex_index, simkl_index, simkl_tokens, direction
 ):
@@ -606,9 +647,8 @@ def sync_watchlist_plex_simkl(
     are saved, and a title that has since left one list is removed from the
     other, unless it left because it was watched. The first run only adds.
 
-    Returns ``(added_to_simkl, added_to_plex)``. Items missing from the Plex
-    library cannot be added to the Discover watchlist and are skipped (same
-    behaviour as before).
+    Returns ``(added_to_simkl, added_to_plex)``. Titles missing from the
+    Plex library are looked up in the Plex metadata service by guid.
     """
     watch_items = _plex_watchlist_items(plex)
     plex_index: Dict[str, object] = {}
@@ -713,6 +753,12 @@ def sync_watchlist_plex_simkl(
             if guid in skip_plex_add or _id_tokens(entry["ids"] or {}, entry["type"]) & plex_tokens:
                 continue
             item = find_item_by_guid(plex, guid)
+            if item is None and account is not None:
+                try:
+                    item = _find_discover_item(account, entry)
+                except BadRequest as exc:
+                    logger.error("Plex rate limit hit, stopping watchlist lookups for this run: %s", exc)
+                    break
             if item is not None:
                 to_add.append((item, entry))
         if to_add and account is not None:
