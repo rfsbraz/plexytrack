@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0](https://github.com/rfsbraz/simklarr/compare/v0.5.7...v0.6.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sync:** Trakt support is removed. The TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET and TRAKT_REDIRECT_URI variables are no longer read, and the trakt and both provider choices no longer exist. Use v0.5.7 if you need Trakt.
+
+### Features
+
+* **brand:** finish the Simklarr rename ([f3dc8d5](https://github.com/rfsbraz/simklarr/commit/f3dc8d55485faa2118d6ac605b181d73765bbbe4))
+* **brand:** rename to Simklarr ([a01fc1c](https://github.com/rfsbraz/simklarr/commit/a01fc1c7a5083f1220d1583538ee21190456c673))
+* **brand:** rename to Simklarr ([cb41830](https://github.com/rfsbraz/simklarr/commit/cb4183024312d8f7ff32f9eb7bac79bcaf0cc535))
+* **simkl:** add AUTH V2 sign-in with PKCE and token refresh ([4b3202d](https://github.com/rfsbraz/simklarr/commit/4b3202db79d8ef17ac09cbbaaeeaf8e4f1f7716d))
+* **simkl:** add AUTH V2 sign-in with PKCE and token refresh ([4f0b302](https://github.com/rfsbraz/simklarr/commit/4f0b3022702d66e464b17fa7c3f03a9684959f2f))
+* **sync:** remove Trakt support ([b438fa9](https://github.com/rfsbraz/simklarr/commit/b438fa93bd56c65d33e3819725036609005151a5))
+
+
+### Bug Fixes
+
+* **auth:** keep a trailing question mark in the restored query ([2b17ce1](https://github.com/rfsbraz/simklarr/commit/2b17ce11b01ea4da4c9fa5ff7bd7d16468031dfd))
+* **auth:** keep next on login redirect and let OAuth callbacks through ([6008e97](https://github.com/rfsbraz/simklarr/commit/6008e971bc33685f2fa3b81bcf771ac77ca3ae7b))
+* **auth:** keep next on login redirect and let OAuth callbacks through ([c203260](https://github.com/rfsbraz/simklarr/commit/c20326057c17a599d4f596d0ee95060588c6dcc1))
+* **auth:** require a single-use state on OAuth callbacks ([121425c](https://github.com/rfsbraz/simklarr/commit/121425c68b37794fefae9cda25a185e6fe764393))
+* **brand:** point the README issues link at rfsbraz/simklarr ([ff38f74](https://github.com/rfsbraz/simklarr/commit/ff38f74919889829aadb0c2f698ac12ca97f7a94))
+* **simkl:** do not move tracked titles back to plan-to-watch ([02f11a1](https://github.com/rfsbraz/simklarr/commit/02f11a1b72a0c2cdcd1224dfc08ae3558172f6d0))
+* **simkl:** do not move tracked titles back to plan-to-watch ([c52f8fd](https://github.com/rfsbraz/simklarr/commit/c52f8fdcd6dbe5348036946eca65e2611887c990)), closes [#5](https://github.com/rfsbraz/simklarr/issues/5)
+* **simkl:** match watchlist titles on any shared id and add to Plex one by one ([fe95166](https://github.com/rfsbraz/simklarr/commit/fe95166c18754c82d9a7ffb4d05670f20a62ddb4)), closes [#2](https://github.com/rfsbraz/simklarr/issues/2)
+* **simkl:** reject non-ASCII OAuth state and warn on the Config page ([a9d63ee](https://github.com/rfsbraz/simklarr/commit/a9d63ee3d00a7a06d8e7fa27ad64aa1c9ae53ab1))
+* **simkl:** request episodes for completed shows in the history read ([8fa2960](https://github.com/rfsbraz/simklarr/commit/8fa2960243528ac751b80b174a92a2a018b8fad2))
+* **simkl:** scope watchlist id matches by media type and stop on 429 ([98a5a91](https://github.com/rfsbraz/simklarr/commit/98a5a91f96aa6a00d6c1ae15739916c3a971a462))
+* **simkl:** stop reading GET /sync/history, which is now POST-only ([fc8f57f](https://github.com/rfsbraz/simklarr/commit/fc8f57f635ba22d68604744396dbe66bb549bcc0))
+* **simkl:** stop reading GET /sync/history, which is now POST-only ([b73db5c](https://github.com/rfsbraz/simklarr/commit/b73db5ce7e7537c81448f4ad9b6464032538b718)), closes [#10](https://github.com/rfsbraz/simklarr/issues/10)
+* **simkl:** stop watchlist sync ending in error on titles already on Plex ([4833f3e](https://github.com/rfsbraz/simklarr/commit/4833f3e8f7617cfdaf24ed4f2046cdc7fea51209))
+* **simkl:** treat anime movies as movies when matching tracked titles ([d9f1ad3](https://github.com/rfsbraz/simklarr/commit/d9f1ad34cbf4a428ea6afc213a218a81501bfa9f))
+* **utils:** ignore bare or non-numeric ids in guid_to_ids ([42641cc](https://github.com/rfsbraz/simklarr/commit/42641ccf56d927137e4f370b642da649d383f803))
+
 ## v0.5.7 (2026-08-25)
 
 ### Strict Simkl matching
