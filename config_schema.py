@@ -35,7 +35,10 @@ def _join(path: str, key: str) -> str:
 
 def _is_type(value: Any, expected: str) -> bool:
     if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
+        # JSON Schema counts 60.0 as an integer, and the app reads it with int().
+        return (isinstance(value, int) and not isinstance(value, bool)) or (
+            isinstance(value, float) and value.is_integer()
+        )
     return {
         "string": isinstance(value, str),
         "boolean": isinstance(value, bool),
@@ -76,9 +79,14 @@ def validate(value: Any, schema: dict, root: dict = None, path: str = "") -> Lis
 
 
 def _coerce(raw: str, schema: dict) -> Tuple[Any, str]:
-    """Turn an env string into the type the schema declares. Returns (value, error)."""
-    raw = raw.strip()
+    """Turn an env string into the type the schema declares. Returns (value, error).
+
+    Strings are kept as they are, because the app uses most of them verbatim.
+    Booleans, integers and case-insensitive enums are trimmed, as the app does.
+    """
     expected = schema.get("type")
+    if expected in ("boolean", "integer") or schema.get("x-case-insensitive"):
+        raw = raw.strip()
     if expected == "boolean":
         if raw.lower() in _TRUE:
             return True, ""

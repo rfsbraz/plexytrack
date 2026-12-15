@@ -52,6 +52,12 @@ def test_settings_errors_are_reported_by_field_path(data, path, kind):
     assert _paths(cs.validate(data, SETTINGS)) == {path: kind}
 
 
+def test_whole_number_floats_count_as_integers_but_booleans_do_not():
+    assert cs.validate({"minutes": 60.0}, SETTINGS) == []
+    assert _paths(cs.validate({"minutes": 60.5}, SETTINGS)) == {"minutes": "type"}
+    assert _paths(cs.validate({"minutes": True}, SETTINGS)) == {"minutes": "type"}
+
+
 def test_settings_must_be_an_object():
     assert _paths(cs.validate([], SETTINGS)) == {"": "type"}
 
@@ -107,6 +113,20 @@ def test_empty_env_values_count_as_unset():
     values, problems = cs.coerce_env({"SIMKLARR_HSTS": "", "PLEXYTRACK_HSTS": "false"}, ENV)
     assert problems == []
     assert values["SIMKLARR_HSTS"] is False
+
+
+def test_string_values_are_kept_exactly_and_parsed_values_are_trimmed():
+    values, problems = cs.coerce_env(
+        {"SIMKLARR_CONFIG_DIR": "/config with spaces ", "SIMKLARR_HSTS": " true ", "SIMKLARR_LOG_BUFFER": " 300 "},
+        ENV,
+    )
+    assert problems == []
+    assert values == {"SIMKLARR_CONFIG_DIR": "/config with spaces ", "SIMKLARR_HSTS": True, "SIMKLARR_LOG_BUFFER": 300}
+
+
+def test_a_password_minimum_the_app_cannot_satisfy_is_rejected():
+    _, problems = cs.coerce_env({"SIMKLARR_MIN_PASSWORD_LENGTH": "1025"}, ENV)
+    assert _paths(problems) == {"SIMKLARR_MIN_PASSWORD_LENGTH": "range"}
 
 
 def test_unrelated_env_vars_are_ignored():
@@ -177,6 +197,7 @@ def test_env_defaults_are_the_app_defaults():
 
     assert ENV["properties"]["SIMKLARR_TRUSTED_PROXY_COUNT"]["default"] == app.TRUSTED_PROXY_COUNT
     assert ENV["properties"]["SIMKLARR_MIN_PASSWORD_LENGTH"]["default"] == app.MIN_PASSWORD_LENGTH
+    assert ENV["properties"]["SIMKLARR_MIN_PASSWORD_LENGTH"]["maximum"] == app.MAX_PASSWORD_LENGTH
     assert ENV["properties"]["SIMKLARR_MAX_UPLOAD_MB"]["default"] == app.MAX_CONTENT_LENGTH_MB
     assert ENV["properties"]["SIMKLARR_HSTS"]["default"] is app.HSTS_ENABLED
     assert ENV["properties"]["SIMKLARR_HSTS_MAX_AGE"]["default"] == app.HSTS_MAX_AGE
