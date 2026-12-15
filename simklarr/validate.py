@@ -17,15 +17,36 @@ def _check(checks: List[dict], path: str, level: str, message: str) -> None:
     checks.append({"path": path, "level": level, "message": message})
 
 
-def _read_json(path: str) -> Tuple[Optional[object], Optional[str]]:
-    """Return (data, error). A missing file gives (None, None)."""
+_MISSING = object()
+
+
+def _read_json(path: str) -> Tuple[object, Optional[str]]:
+    """Return (data, error). A missing file gives (_MISSING, None), a JSON null gives (None, None)."""
     if not os.path.exists(path):
-        return None, None
+        return _MISSING, None
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f), None
     except (OSError, ValueError) as exc:
-        return None, str(exc)
+        return _MISSING, str(exc)
+
+
+def _read_auth(config_dir: str) -> Tuple[dict, List[Tuple[str, str]]]:
+    """Return auth.json as the app would use it, and the problems found, as (path, message)."""
+    data, error = _read_json(os.path.join(config_dir, "auth.json"))
+    if error:
+        return {}, [("auth", f"auth.json is not valid JSON, the app ignores it: {error}")]
+    if data is _MISSING:
+        return {}, []
+    if not isinstance(data, dict):
+        return {}, [("auth", "auth.json must be a JSON object")]
+    problems = []
+    clean = dict(data)
+    for section in ("plex", "simkl"):
+        if section in clean and not isinstance(clean[section], dict):
+            problems.append((f"auth.{section}", "must be an object"))
+            del clean[section]
+    return clean, problems
 
 
 def _scrub(text: str, *secrets: Optional[str]) -> str:
@@ -47,6 +68,23 @@ def _check_dirs(checks: List[dict], config_dir: str, state_dir: str) -> None:
             _check(checks, path, "ok", directory)
 
 
+def _check_selected_user(checks: List[dict], config_dir: str) -> None:
+    user, _ = _read_json(os.path.join(config_dir, "selected_user.json"))
+    if not user or user is _MISSING:
+        _check(checks, "selected_user", "error", "no Plex user selected, a full sync stops without one. Pick one on the Users page")
+        return
+    if not isinstance(user, dict):
+        _check(checks, "selected_user", "error", "selected_user.json must be a JSON object, pick the user again on the Users page")
+        return
+    required = ["username", "role", "is_owner"] + ([] if user.get("is_owner") is True else ["id"])
+    missing = [key for key in required if key not in user]
+    if missing:
+        _check(checks, "selected_user", "error",
+               f"missing {', '.join(missing)}, a sync would fail. Pick the user again on the Users page")
+    else:
+        _check(checks, "selected_user", "ok", "a Plex user is selected")
+
+
 def _check_env(checks: List[dict]) -> None:
     _, problems = config_schema.coerce_env(os.environ, config_schema.load_schema("env"))
     for p in problems:
@@ -61,7 +99,7 @@ def _check_settings(checks: List[dict], config_dir: str) -> None:
     if error:
         _check(checks, "settings", "error", f"settings.json is not valid JSON, the app ignores it: {error}")
         return
-    if data is None:
+    if data is _MISSING:
         _check(checks, "settings", "ok", "no settings.json, defaults apply")
         return
     problems = config_schema.validate(data, config_schema.load_schema("settings"))
@@ -74,8 +112,8 @@ def _check_settings(checks: List[dict], config_dir: str) -> None:
 
 def plex_credentials(config_dir: str) -> Tuple[Optional[str], Optional[str]]:
     """Return (token, base URL) the way the app picks them: saved login first, then env."""
-    auth, _ = _read_json(os.path.join(config_dir, "auth.json"))
-    saved = (auth or {}).get("plex") or {}
+    auth, _ = _read_auth(config_dir)
+    saved = auth.get("plex") or {}
     token = saved.get("token") or os.environ.get("PLEX_TOKEN")
     baseurl = saved.get("baseurl") or os.environ.get("PLEX_BASEURL")
     return token or None, baseurl or None
@@ -83,8 +121,8 @@ def plex_credentials(config_dir: str) -> Tuple[Optional[str], Optional[str]]:
 
 def simkl_credentials(config_dir: str) -> Tuple[dict, Optional[str]]:
     """Return (stored Simkl tokens, client id). A V2 token carries its own client id."""
-    auth, _ = _read_json(os.path.join(config_dir, "auth.json"))
-    tokens = (auth or {}).get("simkl") or {}
+    auth, _ = _read_auth(config_dir)
+    tokens = auth.get("simkl") or {}
     if tokens.get("auth_version") == 2 and tokens.get("client_id"):
         return tokens, tokens["client_id"]
     return tokens, os.environ.get("SIMKL_CLIENT_ID") or None
@@ -98,7 +136,11 @@ def _check_token_state(checks: List[dict], tokens: dict) -> None:
     if not expires_at:
         _check(checks, "simkl.token", "ok", "V2 token, no expiry recorded")
         return
-    left = int(expires_at) - time.time()
+    try:
+        left = int(expires_at) - time.time()
+    except (TypeError, ValueError):
+        _check(checks, "simkl.expires_at", "error", "must be a Unix timestamp in seconds")
+        return
     if left >= simkl_auth.REFRESH_MARGIN_SECONDS:
         _check(checks, "simkl.token", "ok", f"V2 token, expires in {left / 86400:.1f} days")
     elif not tokens.get("refresh_token"):
@@ -107,6 +149,9 @@ def _check_token_state(checks: List[dict], tokens: dict) -> None:
         _check(checks, "simkl.token", level, f"V2 token {state} and there is no refresh token, connect Simkl again")
     elif not simkl_auth.v2_client_secret():
         _check(checks, "simkl.token", "error", "V2 token needs a refresh but SIMKL_V2_CLIENT_SECRET is not set")
+    elif simkl_auth.v2_client_id() != tokens.get("client_id"):
+        _check(checks, "simkl.token", "error",
+               "V2 token needs a refresh but SIMKL_V2_CLIENT_ID is not the app that issued it, connect Simkl again")
     else:
         when = "has expired" if left <= 0 else f"expires in {left / 3600:.1f} hours"
         _check(checks, "simkl.token", "warning", f"V2 token {when}. The next sync refreshes it, this check does not")
@@ -149,17 +194,17 @@ def run(offline: bool = False) -> dict:
     _check_settings(checks, config_dir)
 
     provider, _ = _read_json(os.path.join(config_dir, "provider.json"))
-    chosen = (provider or {}).get("provider") if isinstance(provider, dict) else None
+    chosen = provider.get("provider") if isinstance(provider, dict) else None
     if chosen in ("simkl", "both"):
         _check(checks, "provider.provider", "ok", "Simkl is the selected provider")
     else:
         _check(checks, "provider.provider", "error", "no provider selected, nothing syncs. Choose Simkl on the Config page")
 
-    user, _ = _read_json(os.path.join(config_dir, "selected_user.json"))
-    if user:
-        _check(checks, "selected_user", "ok", "a Plex user is selected")
-    else:
-        _check(checks, "selected_user", "error", "no Plex user selected, a full sync stops without one. Pick one on the Users page")
+    _check_selected_user(checks, config_dir)
+
+    _, auth_problems = _read_auth(config_dir)
+    for path, message in auth_problems:
+        _check(checks, path, "error", message)
 
     plex_token, plex_baseurl = plex_credentials(config_dir)
     for path, value, hint in (

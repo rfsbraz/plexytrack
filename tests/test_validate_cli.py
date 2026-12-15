@@ -195,6 +195,7 @@ def test_v2_token_with_time_left_is_ok(home, net, capsys):
 
 def test_v2_token_due_for_refresh_is_a_warning_and_is_not_refreshed(home, net, capsys, monkeypatch):
     healthy(home, v2(3600))
+    monkeypatch.setenv("SIMKL_V2_CLIENT_ID", "v2-id")
     monkeypatch.setenv("SIMKL_V2_CLIENT_SECRET", "s")
     monkeypatch.setattr(simkl_auth, "refresh_tokens", lambda *a, **k: pytest.fail("refreshed a token"))
     code, report = run_json(capsys)
@@ -211,6 +212,62 @@ def test_expired_v2_token_without_a_refresh_token_is_an_error(home, net, capsys)
     healthy(home, v2(-100, refresh=None))
     code, report = run_json(capsys)
     assert code == 1 and levels(report)["simkl.token"] == "error"
+
+
+def test_refresh_needs_the_v2_client_id_the_token_was_issued_to(home, net, capsys, monkeypatch):
+    healthy(home, v2(3600))
+    monkeypatch.setenv("SIMKL_V2_CLIENT_SECRET", "s")
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"simkl.token": "error"}
+    monkeypatch.setenv("SIMKL_V2_CLIENT_ID", "another-app")
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"simkl.token": "error"}
+
+
+def test_an_unreadable_expiry_is_reported_by_field_path(home, net, capsys):
+    for bad in ("tomorrow", {"a": 1}, [1]):
+        healthy(home, {**v2(3600), "expires_at": bad})
+        code, report = run_json(capsys)
+        assert code == 1 and levels(report) == {"simkl.expires_at": "error"}, bad
+
+
+# --- malformed files --------------------------------------------------------------
+
+
+def test_settings_json_null_is_an_error(home, net, capsys):
+    healthy(home)
+    put(home, "settings.json", "null")
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"settings": "error"}
+
+
+@pytest.mark.parametrize("auth, bad", [
+    ("[1]", {"auth"}),
+    ("{not json", {"auth"}),
+    ('{"plex": "bad", "simkl": {"access_token": "t"}}', {"auth.plex", "plex.token", "plex.baseurl"}),
+    ('{"plex": {"token": "t", "baseurl": "http://x"}, "simkl": "bad"}', {"auth.simkl", "simkl.access_token"}),
+])
+def test_malformed_auth_json_is_reported_not_raised(home, net, capsys, auth, bad):
+    healthy(home)
+    put(home, "auth.json", auth)
+    code, report = run_json(capsys)
+    assert code == 1
+    assert bad <= set(levels(report))
+
+
+@pytest.mark.parametrize("user", ["true", '{"id": 1}', "[]", '{"username": "x", "role": "managed", "is_owner": false}'])
+def test_a_selected_user_the_sync_would_crash_on_is_an_error(home, net, capsys, user):
+    healthy(home)
+    put(home, "selected_user.json", user)
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"selected_user": "error"}
+
+
+def test_provider_json_that_is_not_an_object_is_an_error(home, net, capsys):
+    healthy(home)
+    put(home, "provider.json", "[]")
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"provider.provider": "error"}
 
 
 # --- connectivity ------------------------------------------------------------
@@ -270,6 +327,7 @@ def snapshot(*roots):
 
 def test_validate_never_syncs_or_writes(home, net, capsys, monkeypatch, tmp_path):
     healthy(home, v2(60))  # a refresh is due, which must not be done
+    monkeypatch.setenv("SIMKL_V2_CLIENT_ID", "v2-id")
     monkeypatch.setenv("SIMKL_V2_CLIENT_SECRET", "s")
     state = Path(os.environ["SIMKLARR_STATE_DIR"])
     (state / "state.json").write_text("{}")
