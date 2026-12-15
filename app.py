@@ -89,6 +89,8 @@ from simkl_utils import (
     update_simkl,
     sync_simkl_ratings,
     apply_simkl_ratings,
+    ratings_import_pending,
+    mark_ratings_imported,
     get_simkl_last_activities,
     has_simkl_category_changed,
     update_saved_activities,
@@ -1420,6 +1422,25 @@ def sync_watchlists_job(trigger: str = "scheduled"):
         _mark_sync_finish(result)
 
 
+def _import_simkl_ratings(sync_plex, headers, simkl_activities) -> None:
+    """Import Simkl ratings into Plex.
+
+    Runs when rated_at moved, and once on the first run of a version that fixed
+    the import, because the saved snapshot cannot say whether it ever worked.
+    """
+    m_changed, _ = has_simkl_category_changed("movies.rated_at", simkl_activities)
+    tv_changed, _ = has_simkl_category_changed("tv_shows.rated_at", simkl_activities)
+    anime_changed, _ = has_simkl_category_changed("anime.rated_at", simkl_activities)
+    if not (m_changed or tv_changed or anime_changed or ratings_import_pending()):
+        logger.info("Skipping Simkl ratings import (delta): unchanged since last sync")
+        return
+    try:
+        if apply_simkl_ratings(sync_plex, headers):
+            mark_ratings_imported()
+    except Exception as exc:
+        logger.error("Ratings sync (Simkl -> Plex) failed: %s", exc)
+
+
 def _sync_inner():
     """Internal sync logic (called under _sync_lock)."""
     if stop_event.is_set():
@@ -1670,16 +1691,7 @@ def _sync_inner():
             if stop_event.is_set():
                 logger.info("Sync cancelled")
                 return
-            m_changed, _ = has_simkl_category_changed("movies.rated_at", simkl_activities)
-            tv_changed, _ = has_simkl_category_changed("tv_shows.rated_at", simkl_activities)
-            anime_changed, _ = has_simkl_category_changed("anime.rated_at", simkl_activities)
-            if not (m_changed or tv_changed or anime_changed):
-                logger.info("Skipping Simkl ratings import (delta): unchanged since last sync")
-            else:
-                try:
-                    apply_simkl_ratings(sync_plex, headers)
-                except Exception as exc:
-                    logger.error("Ratings sync (Simkl -> Plex) failed: %s", exc)
+            _import_simkl_ratings(sync_plex, headers, simkl_activities)
 
     if SYNC_WATCHLISTS:
         if stop_event.is_set():
