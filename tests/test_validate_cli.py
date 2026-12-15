@@ -72,8 +72,10 @@ def net(monkeypatch):
     monkeypatch.setattr(v, "PlexServer", lambda *a, **k: server)
     simkl = FakeSimkl()
     monkeypatch.setattr(v, "simkl_request", simkl)
+    plextv = MagicMock(return_value=SimpleNamespace(id=1))
+    monkeypatch.setattr(v, "MyPlexAccount", plextv)
     monkeypatch.setenv("SIMKL_CLIENT_ID", "client-id")
-    return SimpleNamespace(server=server, simkl=simkl)
+    return SimpleNamespace(server=server, simkl=simkl, plextv=plextv)
 
 
 def levels(report):
@@ -271,6 +273,21 @@ def test_provider_json_that_is_not_an_object_is_an_error(home, net, capsys):
 
 
 # --- connectivity ------------------------------------------------------------
+
+
+def test_plex_tv_failure_is_an_error(home, net, capsys):
+    healthy(home)
+    net.plextv.side_effect = requests.HTTPError("500 Server Error")
+    code, report = run_json(capsys)
+    assert code == 1 and levels(report) == {"connectivity.plex_tv": "error"}
+    assert PLEX_TOKEN not in json.dumps(report)
+
+
+def test_plex_tv_is_not_checked_offline(home, net, capsys):
+    healthy(home)
+    net.plextv.side_effect = AssertionError("must not call plex.tv offline")
+    code, report = run_json(capsys, "--offline")
+    assert code == 0
 
 
 def test_plex_connection_failure_is_reported_without_the_token(home, net, capsys):
