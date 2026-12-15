@@ -135,6 +135,7 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 | `SIMKLARR_HSTS_MAX_AGE` | `31536000` | HSTS max-age in seconds. |
 | `SIMKLARR_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `SIMKLARR_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
+| `SIMKLARR_RATINGS_CONFLICT_WINNER` | `simkl` | Which side wins when a title has a different Plex and Simkl rating in Bidirectional ratings mode: `simkl` or `plex`. Also settable as `ratings_conflict_winner` in `settings.json`. The env var wins. |
 
 ## Quick Start
 
@@ -415,18 +416,25 @@ Owner users can choose how each supported sync type flows between Plex and the s
 - **Plex → Simkl** – only send data from Plex to Simkl.
 - **Simkl → Plex** – only import data from Simkl into Plex.
 
+**Ratings conflicts.** In Bidirectional ratings mode, a title can have a different rating on each side. `SIMKLARR_RATINGS_CONFLICT_WINNER` (or `"ratings_conflict_winner": "plex"` in `settings.json`, with the env var winning) decides which side wins. A title rated on only one side is copied to the other side under either value, and the one-way modes ignore the setting.
+
+- `simkl` (default): Simkl ratings are read first. A Plex rating is not pushed for a title that Simkl rates differently, and the Simkl rating is written to Plex. A rating you change in Plex for a title Simkl rates differently is reverted to the Simkl value on the next run. If Simkl cannot be read, ratings are skipped for that run.
+- `plex`: Plex ratings are pushed to Simkl, and a Simkl rating never overwrites one Plex already has.
+
+This changes Bidirectional behaviour for existing setups. Before, Plex ratings were always pushed first, so Plex effectively won. Set `SIMKLARR_RATINGS_CONFLICT_WINNER=plex` to keep that. With `simkl`, Simklarr reads your Simkl ratings on every run, not only when they changed.
+
 Managed users always use the Plex → service direction.
 
 Simkl Collection is always one-way: **Plex → Simkl Plan to Watch**. Simkl Custom Lists cannot be synchronized until Simkl exposes them through its public API.
 
 ## Screenshots
 
-Below are a few images of the Simklarr web interface.
+Below are a few images of the Simklarr web interface: Sync, Plex login, Settings (Security tab) and Tracker login.
 
 <p align="center">
-  <img src="screenshots/Screenshot%201.png" alt="Screenshot 1" width="400" />
-  <img src="screenshots/Screenshot%202.png" alt="Screenshot 2" width="400" />
+  <img src="screenshots/sync.png" alt="Sync page" width="400" />
+  <img src="screenshots/plex-login.png" alt="Plex login page" width="400" />
   <br />
-  <img src="screenshots/Screenshot%203.png" alt="Screenshot 3" width="400" />
-  <img src="screenshots/Screenshot%204.png" alt="Screenshot 4" width="400" />
+  <img src="screenshots/settings-security.png" alt="Settings page, Security tab" width="400" />
+  <img src="screenshots/tracker-login.png" alt="Tracker login page" width="400" />
 </p>
