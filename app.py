@@ -89,6 +89,8 @@ from simkl_utils import (
     update_simkl,
     sync_simkl_ratings,
     apply_simkl_ratings,
+    sync_ratings_both,
+    RATINGS_WINNERS,
     ratings_import_pending,
     mark_ratings_imported,
     get_simkl_last_activities,
@@ -221,6 +223,19 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _strict_choice(value, choices, default: str, source: str = "setting") -> str:
+    """Read one of ``choices`` (any case) from a setting. Anything else gives ``default``.
+
+    A value that is set but not a choice is logged, so a typo does not silently
+    change behaviour.
+    """
+    if isinstance(value, str) and value.strip().lower() in choices:
+        return value.strip().lower()
+    if value is not None:
+        logger.warning("Invalid %s %r, using %r. Valid values: %s", source, value, default, ", ".join(choices))
+    return default
+
+
 def _env_int(name: str, default: int) -> int:
     """Parse an integer environment variable, falling back on bad input."""
     try:
@@ -344,6 +359,13 @@ LISTS_SYNC_DIRECTION = DIRECTION_BOTH
 WATCHLISTS_SYNC_DIRECTION = DIRECTION_BOTH
 RATINGS_SYNC_DIRECTION = DIRECTION_BOTH
 COLLECTION_SYNC_DIRECTION = DIRECTION_BOTH
+# Which side wins when the Plex and Simkl ratings for a title differ. Only used
+# in the bidirectional ratings mode. "simkl" (default) or "plex". Set it with
+# SIMKLARR_RATINGS_CONFLICT_WINNER or in settings.json. The env var wins.
+RATINGS_CONFLICT_WINNER_ENV = "SIMKLARR_RATINGS_CONFLICT_WINNER"
+RATINGS_CONFLICT_WINNER = _strict_choice(
+    env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl", RATINGS_CONFLICT_WINNER_ENV
+)
 
 # Watchlist sync behavior
 WATCHLIST_CONFLICT_RESOLUTION = "last_wins"  # "last_wins" | "additive_only" | "manual"
@@ -832,7 +854,7 @@ def load_settings() -> None:
     global HISTORY_SYNC_DIRECTION, LISTS_SYNC_DIRECTION
     global WATCHLISTS_SYNC_DIRECTION, RATINGS_SYNC_DIRECTION, COLLECTION_SYNC_DIRECTION
     global WATCHLIST_CONFLICT_RESOLUTION, WATCHLIST_REMOVAL_ENABLED
-    global REDIRECT_URIS
+    global REDIRECT_URIS, RATINGS_CONFLICT_WINNER
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
@@ -857,6 +879,17 @@ def load_settings() -> None:
             )
             WATCHLIST_CONFLICT_RESOLUTION = data.get("watchlist_conflict_resolution", WATCHLIST_CONFLICT_RESOLUTION)
             WATCHLIST_REMOVAL_ENABLED = data.get("watchlist_removal_enabled", WATCHLIST_REMOVAL_ENABLED)
+            if env_get(RATINGS_CONFLICT_WINNER_ENV) is not None:
+                RATINGS_CONFLICT_WINNER = _strict_choice(
+                    env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl", RATINGS_CONFLICT_WINNER_ENV
+                )
+            else:
+                RATINGS_CONFLICT_WINNER = _strict_choice(
+                    data.get("ratings_conflict_winner"),
+                    RATINGS_WINNERS,
+                    RATINGS_CONFLICT_WINNER,
+                    "ratings_conflict_winner in settings.json",
+                )
             # Redirect URIs
             stored_uris = data.get("redirect_uris")
             if stored_uris and isinstance(stored_uris, dict):
@@ -890,6 +923,9 @@ def save_settings() -> None:
         "watchlist_removal_enabled": WATCHLIST_REMOVAL_ENABLED,
         "redirect_uris": REDIRECT_URIS,
     }
+    # An env var owns the value when it is set, so the UI never saves it.
+    if env_get(RATINGS_CONFLICT_WINNER_ENV) is None:
+        data["ratings_conflict_winner"] = RATINGS_CONFLICT_WINNER
     try:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -1422,6 +1458,43 @@ def sync_watchlists_job(trigger: str = "scheduled"):
         _mark_sync_finish(result)
 
 
+def _sync_ratings(sync_plex, headers, selected_user, simkl_activities) -> bool:
+    """Run the ratings sync. Returns False if the sync was cancelled."""
+    is_owner = selected_user.get("is_owner", False)
+    if SYNC_RATINGS and RATINGS_SYNC_DIRECTION == DIRECTION_BOTH and is_owner:
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return False
+        changed = ratings_import_pending() or any(
+            has_simkl_category_changed(key, simkl_activities)[0]
+            for key in ("movies.rated_at", "tv_shows.rated_at", "anime.rated_at")
+        )
+        try:
+            sync_ratings_both(
+                sync_plex, headers, RATINGS_CONFLICT_WINNER, simkl_changed=changed
+            )
+        except Exception as exc:
+            logger.error("Ratings sync failed: %s", exc)
+        return True
+
+    if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
+        if stop_event.is_set():
+            logger.info("Sync cancelled")
+            return False
+        try:
+            sync_simkl_ratings(sync_plex, headers)
+        except Exception as exc:
+            logger.error("Ratings sync (Plex -> Simkl) failed: %s", exc)
+
+    if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
+        if selected_user.get("is_owner", False):
+            if stop_event.is_set():
+                logger.info("Sync cancelled")
+                return False
+            _import_simkl_ratings(sync_plex, headers, simkl_activities)
+    return True
+
+
 def _import_simkl_ratings(sync_plex, headers, simkl_activities) -> None:
     """Import Simkl ratings into Plex.
 
@@ -1677,21 +1750,8 @@ def _sync_inner():
         logger.debug("Sync error traceback: %s", traceback.format_exc())
 
     # Ratings sync
-    if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_PLEX_TO_SERVICE):
-        if stop_event.is_set():
-            logger.info("Sync cancelled")
-            return
-        try:
-            sync_simkl_ratings(sync_plex, headers)
-        except Exception as exc:
-            logger.error("Ratings sync (Plex -> Simkl) failed: %s", exc)
-
-    if SYNC_RATINGS and RATINGS_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
-        if selected_user.get("is_owner", False):
-            if stop_event.is_set():
-                logger.info("Sync cancelled")
-                return
-            _import_simkl_ratings(sync_plex, headers, simkl_activities)
+    if not _sync_ratings(sync_plex, headers, selected_user, simkl_activities):
+        return
 
     if SYNC_WATCHLISTS:
         if stop_event.is_set():
