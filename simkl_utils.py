@@ -42,6 +42,10 @@ WATCHLIST_SNAPSHOT_FILE = os.path.join(STATE_DIR, "simkl_watchlist_snapshot.json
 MAX_REMOVALS_PER_RUN = 10
 MAX_REMOVAL_SHARE = 0.25
 MIN_REMOVALS_FOR_SHARE_CHECK = 3
+# Titles the Plex metadata service could not match, so they are not looked up
+# again on every run. Entries expire after a week.
+DISCOVER_MISS_FILE = os.path.join(STATE_DIR, "plex_discover_misses.json")
+DISCOVER_MISS_TTL_SECONDS = 7 * 24 * 3600
 SIMKL_LIST_STATUSES = {"plantowatch", "watching", "completed", "hold", "dropped"}
 
 
@@ -548,12 +552,36 @@ def _not_found_tokens(response) -> set:
     return tokens
 
 
-def _find_discover_item(account, entry: dict):
+def _load_discover_misses() -> Dict[str, float]:
+    """Return the unexpired ids the metadata service could not match."""
+    try:
+        with open(DISCOVER_MISS_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        cutoff = time.time() - DISCOVER_MISS_TTL_SECONDS
+        return {k: v for k, v in saved.items() if isinstance(v, (int, float)) and v > cutoff}
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Ignoring unreadable Plex lookup cache: %s", exc)
+        return {}
+
+
+def _save_discover_misses(misses: Dict[str, float]) -> None:
+    try:
+        os.makedirs(os.path.dirname(DISCOVER_MISS_FILE), exist_ok=True)
+        with open(DISCOVER_MISS_FILE, "w", encoding="utf-8") as f:
+            json.dump(misses, f, indent=2)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to save Plex lookup cache: %s", exc)
+
+
+def _find_discover_item(account, entry: dict, misses: Dict[str, float]):
     """Find a title in the Plex metadata service by its imdb, tmdb or tvdb id.
 
     Works for titles that are not in the user's library. Returns a movie or
     show that ``addToWatchlist`` accepts, or ``None`` when nothing matches.
-    A 429 is raised so the caller can stop.
+    Ids that matched nothing are recorded in ``misses`` and skipped until they
+    expire. A 429 is raised so the caller can stop.
     """
     is_movie = entry["type"] == "movie"
     for key in ("imdb", "tmdb", "tvdb"):
@@ -561,6 +589,9 @@ def _find_discover_item(account, entry: dict):
         if not value:
             continue
         wanted = f"{key}://{value}"
+        miss_key = f"{entry['type']}:{wanted}"
+        if miss_key in misses:
+            continue
         try:
             data = account.query(
                 f"{account.METADATA}/library/metadata/matches",
@@ -575,16 +606,20 @@ def _find_discover_item(account, entry: dict):
         except Exception as exc:  # noqa: BLE001
             logger.debug("Plex metadata lookup failed for %s: %s", wanted, exc)
             continue
+        if not isinstance(data, dict):
+            logger.debug("Plex metadata lookup for %s returned no JSON", wanted)
+            continue
         for md in (data.get("MediaContainer") or {}).get("Metadata") or []:
             if md.get("type") != ("movie" if is_movie else "show"):
                 continue
             if not str(md.get("guid", "")).startswith("plex://"):
                 continue
             external = [g.get("id") for g in md.get("Guid") or []]
-            if external and wanted not in external:
+            if wanted not in external:
                 continue
             attrs = "".join(f'{k}="{html.escape(str(v))}" ' for k, v in md.items() if k != "Guid")
             return account._manuallyLoadXML(f'<{"Video" if is_movie else "Directory"} {attrs}/>')
+        misses[miss_key] = time.time()
     return None
 
 
@@ -791,18 +826,23 @@ def sync_watchlist_plex_simkl(
         except Exception:  # noqa: BLE001
             account = None
         to_add = []
+        misses = _load_discover_misses()
+        known_misses = dict(misses)
         for guid, entry in simkl_index.items():
             if guid in skip_plex_add or _id_tokens(entry["ids"] or {}, entry["type"]) & plex_tokens:
                 continue
             item = find_item_by_guid(plex, guid)
             if item is None and account is not None:
                 try:
-                    item = _find_discover_item(account, entry)
+                    item = _find_discover_item(account, entry, misses)
                 except BadRequest as exc:
-                    logger.error("Plex rate limit hit, stopping watchlist lookups for this run: %s", exc)
+                    logger.error("Plex rate limit hit, adding nothing more this run: %s", exc)
+                    to_add = []
                     break
             if item is not None:
                 to_add.append((item, entry))
+        if misses != known_misses:
+            _save_discover_misses(misses)
         if to_add and account is not None:
             # One call per title: plexapi raises on the first title that is
             # already on the watchlist and would skip the rest of a batch.
