@@ -352,6 +352,12 @@ def run() -> dict:
     plex = app.get_plex_server()
     if plex is None:
         return blocked("cannot connect to Plex, run --validate for details")
+    if app.get_plex_account() is None:
+        report["errors"].append({
+            "section": "plex",
+            "message": "could not get the Plex account from plex.tv, so history and the watchlist cannot be previewed",
+        })
+        return report
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {access_token}",

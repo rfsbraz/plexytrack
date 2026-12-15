@@ -460,3 +460,23 @@ def test_episode_diff_matches_the_loops_it_replaced():
         source, target = side("a"), side("b")
         target[("tuple", "x")] = (None, "S01E01")
         assert episodes_missing_from(source, target) == _old_missing(source, target)
+
+
+def test_missing_plex_account_is_an_error_not_an_empty_preview(world, capsys):
+    world.monkeypatch.setattr(app, "get_plex_account", lambda: None)  # plex.tv answered 500
+    code = cli.main(["--dry-run", "--report-json", "-"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert report["errors"] and report["errors"][0]["section"] == "plex"
+    assert "plex.tv" in report["errors"][0]["message"]
+    assert report["history"] is None and report["watchlist"] is None
+
+
+def test_report_path_in_a_missing_folder_fails_before_anything_is_read(world, capsys, tmp_path):
+    target = tmp_path / "no-such-folder" / "report.json"
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--dry-run", "--report-json", str(target)])
+    assert stop.value.code == 2
+    assert "no-such-folder" in capsys.readouterr().err
+    assert world.simkl.calls == []
+    assert not target.parent.exists()

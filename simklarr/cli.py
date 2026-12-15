@@ -50,13 +50,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     from simklarr import preview
 
-    report = preview.run()
-    text = json.dumps(report, indent=2)
-    if args.report_json == "-":
-        print(text)
-    else:
-        if args.report_json:
-            with open(args.report_json, "w", encoding="utf-8") as f:
-                f.write(text + "\n")
-        print(preview.format_summary(report))
+    out = None
+    if args.report_json and args.report_json != "-":
+        try:
+            out = open(args.report_json, "w", encoding="utf-8")
+        except OSError as exc:
+            parser.error(f"cannot write the report to {args.report_json}: {exc.strerror}")
+    try:
+        report = preview.run()
+        text = json.dumps(report, indent=2)
+        if out:
+            out.write(text + "\n")
+    finally:
+        if out:
+            out.close()
+    print(text if args.report_json == "-" else preview.format_summary(report))
     return 1 if report["blocked"] or report["errors"] else 0
