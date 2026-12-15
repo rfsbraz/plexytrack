@@ -568,3 +568,21 @@ def safe_timestamp_compare(timestamp1: Optional[str], timestamp2: Optional[str])
         logger.warning("Failed to compare timestamps '%s' and '%s': %s", timestamp1, timestamp2, exc)
         # Fallback to string comparison
         return timestamp1 > timestamp2
+
+
+def episodes_missing_from(source: Dict, target: Dict) -> set:
+    """Return the keys of the source episodes that the target does not have.
+
+    Both map an episode key to (show_title, code). Episode keys differ
+    between Plex (episode-level GUID like "imdb://tt10864014") and Simkl
+    (show-level tuple like ("imdb://tt9055008", "S01E03")), so an episode also
+    counts as present when the target has the same (show title, code) pair.
+    """
+    target_by_show_code = {
+        (show.lower(), code.upper()) for show, code in target.values() if isinstance(show, str)
+    }
+    return {
+        key
+        for key, (show, code) in source.items()
+        if key not in target and (show.lower(), code.upper()) not in target_by_show_code
+    }

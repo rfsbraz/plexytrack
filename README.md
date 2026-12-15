@@ -157,6 +157,36 @@ docker exec simklarr python -m simklarr --validate --json
 
 Add `--offline` to skip the Plex and Simkl connection checks. A token that is due for a refresh is reported as a warning, because the refresh happens during the next sync.
 
+### Previewing a sync
+
+`python -m simklarr --dry-run` reads Plex and Simkl and shows what one sync would add on each side for history, ratings and the watchlist, with a reason for each item. It uses your saved settings and the selected Plex user. It sends nothing, saves nothing and does not refresh a token.
+
+```
+docker exec simklarr python -m simklarr --dry-run
+docker exec simklarr python -m simklarr --dry-run --report-json -
+docker exec simklarr python -m simklarr --dry-run --report-json /config/preview.json
+```
+
+`--report-json -` prints the report as JSON on stdout (logs go to stderr). Give a path to write it to a file instead. A trimmed example:
+
+```json
+{
+  "dry_run": true,
+  "blocked": null,
+  "summary": {"history": {"plex_to_simkl": 1, "simkl_to_plex": 0}},
+  "history": {
+    "direction": "both",
+    "plex_to_simkl": {
+      "movies": [{"title": "Example Film", "year": 2001, "reason": "watched on Plex, not in Simkl history"}],
+      "episodes": [],
+      "skipped": null
+    }
+  }
+}
+```
+
+The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. Ratings from Simkl are always listed, but a real sync skips them when Simkl reports no change since the last run. Removal sync is not part of the preview yet.
+
 ## Quick Start
 
 Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
