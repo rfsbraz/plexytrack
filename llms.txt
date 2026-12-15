@@ -1,0 +1,26 @@
+# Simklarr
+
+> Simklarr is a self-hosted app that syncs Plex watch history, ratings and watchlists with Simkl. It runs in Docker and is set up three ways: the web UI, environment variables (SIMKLARR_* with a PLEXYTRACK_* fallback) and settings.json in the config folder.
+
+Agents: write settings with the schemas below, run `python -m simklarr --validate`, then `python -m simklarr --dry-run --report-json -`, and ask the user before the first real sync. Neither command syncs, writes a file or refreshes a token. Plex sign-in, Simkl authorization, the provider choice and the Plex user are picked in the web UI.
+
+## Setup
+
+- [README](https://github.com/rfsbraz/simklarr/blob/main/README.md): install, environment variable reference, sync options, validate and preview commands
+- [Recipes](https://github.com/rfsbraz/simklarr/blob/main/docs/recipes.md): plain-English setups paired with the settings or env vars that produce them
+
+## Configuration
+
+- [settings.json schema](https://github.com/rfsbraz/simklarr/blob/main/schema/settings.schema.json): every settings.json key with its type, default and allowed values
+- [Environment variable schema](https://github.com/rfsbraz/simklarr/blob/main/schema/env.schema.json): every environment variable with its type and default
+- [Sample settings.json](https://github.com/rfsbraz/simklarr/blob/main/settings.example.json)
+- [Sample .env](https://github.com/rfsbraz/simklarr/blob/main/.env.example)
+
+## Agent skill
+
+- [Setup skill](https://github.com/rfsbraz/simklarr/blob/main/skills/simklarr/SKILL.md): validate, preview, then confirm with the user before the first sync
+
+## Optional
+
+- [Security notes](https://github.com/rfsbraz/simklarr/blob/main/SECURITY.md)
+- [Changelog](https://github.com/rfsbraz/simklarr/blob/main/CHANGELOG.md)
