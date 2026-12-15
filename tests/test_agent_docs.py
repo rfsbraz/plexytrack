@@ -87,7 +87,7 @@ def test_skill_only_uses_flags_the_cli_has():
     known = set(cli.build_parser()._option_string_actions)
     used = {
         flag
-        for tail in re.findall(r"-m simklarr([^\n]*)", SKILL + RECIPES)
+        for tail in re.findall(r"-m simklarr([^\n`]*)", SKILL + RECIPES)
         for flag in re.findall(r"--[a-z-]+", tail)
     }
     assert {"--validate", "--dry-run", "--report-json", "--json"} <= used
