@@ -46,20 +46,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: PlexyTrack Version
+      label: Simklarr Version
       description: Version or Docker image tag
       placeholder: e.g., v0.5.7, latest
-    validations:
-      required: true
-
-  - type: dropdown
-    id: service
-    attributes:
-      label: Sync Service
-      options:
-        - Trakt
-        - Simkl
-        - Both
     validations:
       required: true
 

@@ -155,7 +155,6 @@ def test_collection_is_a_noop_when_every_title_is_already_tracked(monkeypatch):
 def test_simkl_collection_control_is_enabled_and_one_way(monkeypatch):
     import app as app_module
 
-    monkeypatch.setattr(app_module, "load_trakt_tokens", lambda: False)
     monkeypatch.setattr(app_module, "load_simkl_tokens", lambda: True)
     monkeypatch.setattr(app_module, "load_provider", lambda: None)
     monkeypatch.setattr(app_module, "load_settings", lambda: None)

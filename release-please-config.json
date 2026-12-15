@@ -3,6 +3,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
+      "package-name": "simklarr",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
       "changelog-path": "CHANGELOG.md",
@@ -21,9 +22,8 @@
       "extra-files": [
         "app.py",
         "simkl_utils.py",
-        "trakt_utils.py",
         {"type": "toml", "path": "pyproject.toml", "jsonpath": "$.project.version"},
-        {"type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='plexytrack')].version"}
+        {"type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='simklarr')].version"}
       ]
     }
   }

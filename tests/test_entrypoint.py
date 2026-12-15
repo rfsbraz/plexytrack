@@ -19,7 +19,7 @@ def _stub(bin_dir, name, body):
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
-def _run(tmp_path, *, uid="0", env=None, command=("echo", "started"), dirs=True):
+def _run(tmp_path, *, uid="0", env=None, command=("echo", "started"), dirs=True, prefix="SIMKLARR_"):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "calls.log"
@@ -33,8 +33,8 @@ def _run(tmp_path, *, uid="0", env=None, command=("echo", "started"), dirs=True)
         state.mkdir(exist_ok=True)
     full_env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "PLEXYTRACK_CONFIG_DIR": str(config),
-        "PLEXYTRACK_STATE_DIR": str(state),
+        f"{prefix}CONFIG_DIR": str(config),
+        f"{prefix}STATE_DIR": str(state),
     }
     full_env.update(env or {})
     result = subprocess.run(
@@ -54,6 +54,13 @@ def test_defaults_to_1000(tmp_path):
         assert f"chown -R 1000:1000 {config}" in calls
         assert f"chown -R 1000:1000 {state}" in calls
     assert "setpriv --reuid=1000 --regid=1000 --clear-groups echo started" in calls
+
+
+def test_legacy_dir_names_still_get_their_ownership_fixed(tmp_path):
+    result, calls, config, state = _run(tmp_path, env={"PUID": "99", "PGID": "100"}, prefix="PLEXYTRACK_")
+    assert result.returncode == 0, result.stderr
+    assert f"chown -R 99:100 {config}" in calls
+    assert f"chown -R 99:100 {state}" in calls
 
 
 def test_custom_puid_and_pgid(tmp_path):

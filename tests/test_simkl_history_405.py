@@ -142,8 +142,6 @@ def test_connection_test_passes_when_history_get_is_405(simkl, monkeypatch):
     monkeypatch.setenv("PLEX_BASEURL", "http://plex.invalid:32400")
     monkeypatch.setenv("SIMKL_CLIENT_ID", "cid")
     monkeypatch.setenv("SIMKL_ACCESS_TOKEN", "token")
-    monkeypatch.delenv("TRAKT_CLIENT_ID", raising=False)
-    monkeypatch.delenv("TRAKT_ACCESS_TOKEN", raising=False)
     monkeypatch.setattr(app, "SYNC_PROVIDER", "simkl")
 
     assert app.test_connections() is True

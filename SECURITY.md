@@ -29,13 +29,13 @@ When reporting a vulnerability, please include:
 
 ## Security Best Practices for Users
 
-1. **Change the default login**: PlexyTrack ships with `admin` / `admin` and forces a password change on first sign-in. Do that before exposing it to the internet.
-2. **Protect your tokens**: Plex, Trakt and Simkl tokens are stored in the config and state folders. Keep them readable only by you.
-3. **Use a reverse proxy with HTTPS** if you expose PlexyTrack outside your network.
+1. **Change the default login**: Simklarr ships with `admin` / `admin` and forces a password change on first sign-in. Do that before exposing it to the internet.
+2. **Protect your tokens**: Plex and Simkl tokens are stored in the config and state folders. Keep them readable only by you.
+3. **Use a reverse proxy with HTTPS** if you expose Simklarr outside your network.
 4. **Keep updated**: Use the latest release to get the most recent security fixes.
 
 ## Scope
 
-This security policy applies to the PlexyTrack fork maintained at https://github.com/rfsbraz/plexytrack.
+This security policy applies to the Simklarr fork maintained at https://github.com/rfsbraz/simklarr.
 
 Third-party dependencies have their own security policies. Please report vulnerabilities in dependencies to their respective maintainers.

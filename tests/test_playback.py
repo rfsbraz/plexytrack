@@ -1,8 +1,7 @@
 """Tests for connection #3: playback progress ("continue watching") between
-Plex <-> Trakt <-> Simkl.
+Plex <-> Simkl.
 
-Trakt playback functions already have coverage in test_new_features.py; this
-file covers the Simkl scrobble lifecycle + playback helpers and the symmetric
+Covers the Simkl scrobble lifecycle + playback helpers and the symmetric
 Simkl->Plex / Plex->Simkl syncs, plus the app-level wiring/toggle.
 """
 
@@ -13,11 +12,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 # app import needs config/state dirs
-_TMP = tempfile.mkdtemp(prefix="plexytrack_pb_")
-os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
-os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
-os.makedirs(os.environ["PLEXYTRACK_CONFIG_DIR"], exist_ok=True)
-os.makedirs(os.environ["PLEXYTRACK_STATE_DIR"], exist_ok=True)
+_TMP = tempfile.mkdtemp(prefix="simklarr_pb_")
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
+os.makedirs(os.environ["SIMKLARR_CONFIG_DIR"], exist_ok=True)
+os.makedirs(os.environ["SIMKLARR_STATE_DIR"], exist_ok=True)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -147,5 +146,4 @@ class TestPlaybackWiring:
         import app, inspect
         src = inspect.getsource(app._sync_inner)
         assert "SYNC_PLAYBACK" in src
-        assert "sync_playback_plex_to_trakt" in src
         assert "sync_plex_playback_to_simkl" in src

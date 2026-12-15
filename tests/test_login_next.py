@@ -46,20 +46,15 @@ def _location(resp):
     return parts
 
 
-@pytest.mark.parametrize("path", ["/oauth/simkl", "/oauth/trakt"])
-def test_oauth_callback_keeps_code_when_logged_out(client, monkeypatch, path):
+def test_oauth_callback_keeps_code_when_logged_out(client, monkeypatch):
+    path = "/oauth/simkl"
     seen = []
 
     def fake_simkl(code):
         seen.append(("simkl", code))
         return {"access_token": "simkl-token"}
 
-    def fake_trakt(code):
-        seen.append(("trakt", code))
-        return {"access_token": "trakt-token"}
-
     monkeypatch.setattr(app_module, "exchange_code_for_simkl_tokens", fake_simkl)
-    monkeypatch.setattr(app_module, "exchange_code_for_tokens", fake_trakt)
     monkeypatch.setattr(app_module, "save_provider", lambda *a, **k: None)
 
     service = path.rsplit("/", 1)[1]
@@ -113,7 +108,7 @@ def test_next_survives_login_post_without_query(client):
 
 
 def test_next_keeps_question_mark_inside_query_value(client):
-    original = "/backup?message=Continue?"
+    original = "/settings?message=Continue?"
     resp = client.get(original)
     assert resp.status_code == 302
     loc = _location(resp)

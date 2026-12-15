@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PlexyTrack - Login</title>
+    <title>Simklarr - Login</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -13,8 +13,8 @@
   <div class="login-wrapper">
     <div class="login-card">
       <div class="login-header">
-        <img src="{{ url_for('static', filename='logo.png') }}" alt="PlexyTrack" class="login-logo">
-        <h1>PlexyTrack</h1>
+        <img src="{{ url_for('static', filename='logo.png') }}" alt="Simklarr" class="login-logo">
+        <h1>Simklarr</h1>
         <p class="login-subtitle">Sign in to continue</p>
       </div>
 
@@ -48,9 +48,9 @@
 
   <script>
     (function() {
-      const THEME_KEY = 'plexytrack-theme';
+      const THEME_KEY = 'simklarr-theme';
       function getPreferredTheme() {
-        const stored = localStorage.getItem(THEME_KEY);
+        const stored = localStorage.getItem(THEME_KEY) || localStorage.getItem('plexytrack-theme');
         if (stored) return stored;
         return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       }

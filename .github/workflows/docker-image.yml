@@ -57,11 +57,11 @@ jobs:
         with:
           context: .
           load: true
-          tags: plexytrack-smoke:ci
+          tags: simklarr-smoke:ci
           cache-from: type=gha
 
       - name: Smoke test the image
-        run: bash .github/scripts/smoke-test.sh plexytrack-smoke:ci
+        run: bash .github/scripts/smoke-test.sh simklarr-smoke:ci
 
       # Pull requests build both platforms without pushing, so a broken
       # Dockerfile or arm64 wheel shows up before a release.

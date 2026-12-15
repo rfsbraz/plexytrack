@@ -15,7 +15,7 @@ if [ "$(id -u)" = "0" ]; then
         ''|*[!0-9]*) echo "PGID must be a number" >&2; exit 1 ;;
     esac
 
-    for dir in "${PLEXYTRACK_CONFIG_DIR:-/config}" "${PLEXYTRACK_STATE_DIR:-/state}"; do
+    for dir in "${SIMKLARR_CONFIG_DIR:-${PLEXYTRACK_CONFIG_DIR:-/config}}" "${SIMKLARR_STATE_DIR:-${PLEXYTRACK_STATE_DIR:-/state}}"; do
         [ -d "$dir" ] || continue
         if [ -n "$(find "$dir" \( ! -user "$PUID" -o ! -group "$PGID" \) -print -quit)" ]; then
             chown -R "$PUID:$PGID" "$dir"

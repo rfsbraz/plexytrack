@@ -1,7 +1,7 @@
 """Tests for connection #5: cross-service anime matching via Simkl id graph.
 
 Covers is_anime_item, update_simkl_anime (TVDB/TMDB anime-season handling),
-resolve_anime_ids (Simkl /redirect id bridge), and the anime-aware bridge key.
+resolve_anime_ids (Simkl /redirect id bridge).
 """
 
 import os
@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import simkl_utils as su
-import bridge_utils as bu
 
 FH = {"simkl-api-key": "k"}
 
@@ -102,11 +101,3 @@ class TestResolveAnimeIds:
     @patch("simkl_utils.simkl_request", side_effect=Exception("boom"))
     def test_error_returns_empty(self, mock_req):
         assert su.resolve_anime_ids(FH, {"mal": 1}) == {}
-
-
-class TestBridgeAnimeKey:
-    def test_anidb_key(self):
-        assert bu._ids_key({"anidb": 9541}) == "anidb://9541"
-
-    def test_imdb_still_preferred(self):
-        assert bu._ids_key({"imdb": "tt1", "anidb": 9541}) == "imdb://tt1"

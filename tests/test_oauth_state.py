@@ -43,12 +43,7 @@ def exchanged(monkeypatch):
         calls.append(("simkl", code))
         return {"access_token": "simkl-token"}
 
-    def fake_trakt(code):
-        calls.append(("trakt", code))
-        return {"access_token": "trakt-token"}
-
     monkeypatch.setattr(app_module, "exchange_code_for_simkl_tokens", fake_simkl)
-    monkeypatch.setattr(app_module, "exchange_code_for_tokens", fake_trakt)
     monkeypatch.setattr(app_module, "save_provider", lambda *a, **k: None)
     return calls
 
@@ -153,16 +148,8 @@ def test_non_ascii_state_is_rejected_without_500(client, exchanged):
     assert exchanged == []
 
 
-def test_state_for_one_service_does_not_pass_for_another(client, exchanged):
-    state = _start_authorize(client, "simkl")
-    _log_out_of_app(client)
-    resp = client.get("/oauth/trakt", query_string={"code": "abc123", "state": state})
-    assert resp.status_code == 400
-    assert exchanged == []
-
-
-@pytest.mark.parametrize("service", ["simkl", "trakt"])
-def test_legacy_callback_with_valid_state_works_when_logged_out(client, exchanged, service):
+def test_legacy_callback_with_valid_state_works_when_logged_out(client, exchanged):
+    service = "simkl"
     state = _start_authorize(client, service)
     _log_out_of_app(client)
     resp = client.get(f"/{service}", query_string={"code": "abc123", "state": state})

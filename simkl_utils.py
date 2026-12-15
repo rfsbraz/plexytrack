@@ -9,6 +9,7 @@ import requests
 from plexapi.exceptions import BadRequest
 
 from utils import (
+    env_get,
     guid_to_ids,
     normalize_year,
     simkl_episode_key,
@@ -25,11 +26,11 @@ from utils import (
 
 logger = logging.getLogger(__name__)
 
-APP_NAME = "PlexyTrack"
+APP_NAME = "Simklarr"
 APP_VERSION = "v0.5.7"  # x-release-please-version
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
-CONFIG_DIR = os.environ.get("PLEXYTRACK_CONFIG_DIR", "/config")
-STATE_DIR = os.environ.get("PLEXYTRACK_STATE_DIR", "/state")
+CONFIG_DIR = env_get("SIMKLARR_CONFIG_DIR", "/config")
+STATE_DIR = env_get("SIMKLARR_STATE_DIR", "/state")
 AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 # Snapshot of the last ``/sync/activities`` payload seen during a sync, used to
 # skip Simkl -> Plex pulls when a category has not changed.
@@ -461,7 +462,7 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
 
     Returns ``(added_to_simkl, added_to_plex)``. Items missing from the Plex
     library cannot be added to the Discover watchlist and are skipped (same
-    behaviour as the Trakt watchlist sync).
+    behaviour as before).
     """
     watch_items = _plex_watchlist_items(plex)
     plex_index: Dict[str, object] = {}
@@ -861,7 +862,7 @@ def resolve_anime_ids(headers: dict, ids: dict, *, is_movie: bool = False) -> di
     """Resolve an item's full external id set via Simkl's id graph.
 
     Anime is frequently known by different ids on each service (Plex/AniDB,
-    Trakt/TVDB, Simkl/MAL). Given any known id, this uses Simkl's ``/redirect``
+    TVDB, Simkl/MAL). Given any known id, this uses Simkl's ``/redirect``
     (the documented "search by id" mechanism) to find the Simkl id, then reads
     the cached detail endpoint to return the merged ids (mal/anidb/tvdb/tmdb/
     imdb/simkl) so the item can be matched on the other services. Returns ``{}``

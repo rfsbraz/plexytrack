@@ -1,5 +1,5 @@
 services:
-  app:
+  simklarr:
     image: ghcr.io/rfsbraz/simklarr
     ports:
       - "5030:5030"
@@ -9,17 +9,12 @@ services:
       TZ: ${TZ:-Europe/Madrid}
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
-      PLEXYTRACK_CONFIG_DIR: ${PLEXYTRACK_CONFIG_DIR:-/config}
-      PLEXYTRACK_STATE_DIR: ${PLEXYTRACK_STATE_DIR:-/state}
       PLEX_BASEURL: ${PLEX_BASEURL}
       PLEX_TOKEN: ${PLEX_TOKEN}
-      TRAKT_CLIENT_ID: ${TRAKT_CLIENT_ID}
-      TRAKT_CLIENT_SECRET: ${TRAKT_CLIENT_SECRET}
       SIMKL_CLIENT_ID: ${SIMKL_CLIENT_ID}
       SIMKL_CLIENT_SECRET: ${SIMKL_CLIENT_SECRET}
       SIMKL_V2_CLIENT_ID: ${SIMKL_V2_CLIENT_ID:-}
       SIMKL_V2_CLIENT_SECRET: ${SIMKL_V2_CLIENT_SECRET:-}
-      TRAKT_REDIRECT_URI: ${TRAKT_REDIRECT_URI:-http://localhost:5030/oauth/trakt}
       SIMKL_REDIRECT_URI: ${SIMKL_REDIRECT_URI:-http://localhost:5030/oauth/simkl}
     volumes:
       - ./config:/config

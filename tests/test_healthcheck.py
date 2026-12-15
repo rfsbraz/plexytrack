@@ -62,10 +62,32 @@ def test_unhealthy_when_nothing_listens():
 
 
 def test_sends_first_allowed_host(monkeypatch):
-    monkeypatch.setenv("PLEXYTRACK_ALLOWED_HOSTS", "plexytrack.example.com, other.example.com")
+    monkeypatch.setenv("SIMKLARR_ALLOWED_HOSTS", "simklarr.example.com, other.example.com")
     server, seen = _serve(200)
     try:
         assert healthcheck.check(server.server_port) == 0
     finally:
         server.shutdown()
-    assert seen["host"] == "plexytrack.example.com"
+    assert seen["host"] == "simklarr.example.com"
+
+
+def test_legacy_allowed_hosts_name_still_works(monkeypatch):
+    monkeypatch.delenv("SIMKLARR_ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("PLEXYTRACK_ALLOWED_HOSTS", "legacy.example.com")
+    server, seen = _serve(200)
+    try:
+        assert healthcheck.check(server.server_port) == 0
+    finally:
+        server.shutdown()
+    assert seen["host"] == "legacy.example.com"
+
+
+def test_new_allowed_hosts_name_wins_over_legacy(monkeypatch):
+    monkeypatch.setenv("SIMKLARR_ALLOWED_HOSTS", "new.example.com")
+    monkeypatch.setenv("PLEXYTRACK_ALLOWED_HOSTS", "legacy.example.com")
+    server, seen = _serve(200)
+    try:
+        assert healthcheck.check(server.server_port) == 0
+    finally:
+        server.shutdown()
+    assert seen["host"] == "new.example.com"
