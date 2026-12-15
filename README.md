@@ -146,6 +146,17 @@ Simklarr is configured in the web UI, with environment variables, and with `sett
 
 Every key is optional. A value of the wrong type is not rejected by the app: an unparsable `settings.json` is logged and ignored, and a bad number or log level falls back to its default. Check the file against the schema before you rely on it. Tests keep the schemas in step with the code.
 
+### Checking a setup
+
+`python -m simklarr --validate` checks `settings.json` and the environment variables against the schemas, the Plex and Simkl credentials, the Simkl token state, and that Plex and Simkl answer. It never syncs, writes a file or refreshes a token. Each problem is reported with a field path such as `settings.minutes` or `env.SIMKLARR_HSTS_MAX_AGE`, and the exit code is 1 when anything is wrong.
+
+```
+docker exec simklarr python -m simklarr --validate
+docker exec simklarr python -m simklarr --validate --json
+```
+
+Add `--offline` to skip the Plex and Simkl connection checks. A token that is due for a refresh is reported as a warning, because the refresh happens during the next sync.
+
 ## Quick Start
 
 Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
