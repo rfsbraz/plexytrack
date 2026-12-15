@@ -650,6 +650,8 @@ def _find_discover_item(account, entry: dict, misses: Dict[str, float]):
             logger.debug("Plex metadata lookup for %s returned no JSON", wanted)
             continue
         for md in (data.get("MediaContainer") or {}).get("Metadata") or []:
+            if not isinstance(md, dict):
+                continue
             if md.get("type") != ("movie" if is_movie else "show"):
                 continue
             if not str(md.get("guid", "")).startswith("plex://"):

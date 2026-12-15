@@ -282,3 +282,13 @@ class TestMissCache:
         _sync(world)
 
         assert world.account.query.call_count == 1
+
+
+@pytest.mark.parametrize("member", [None, "text", 5, []])
+def test_a_metadata_member_that_is_not_an_object_is_skipped(world, tmp_path, monkeypatch, member):
+    _body_world(world, tmp_path, monkeypatch)
+    world.simkl["movies"] = [_movie_entry("Harbor Lights", "tt9100001")]
+    good = _match("plex://movie/aaa111", external=["imdb://tt9100001"])["MediaContainer"]["Metadata"][0]
+    world.account.query.return_value = {"MediaContainer": {"Metadata": [member, good]}}
+
+    assert _sync(world) == (0, 1)
