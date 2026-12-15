@@ -1,4 +1,4 @@
-/* PlexyTrack — Sidebar & Theme Controller */
+/* Simklarr — Sidebar & Theme Controller */
 (function () {
   'use strict';
 

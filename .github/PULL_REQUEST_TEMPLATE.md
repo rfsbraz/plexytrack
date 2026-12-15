@@ -6,7 +6,7 @@ Closes #<!-- Please agree on the approach in an issue first. Typo and docs fixes
 
 ## Your setup
 
-<!-- Do you run PlexyTrack? Plex and Simkl, Docker or bare metal. -->
+<!-- Do you run Simklarr? Plex and Simkl, Docker or bare metal. -->
 
 ## How you tested it
 

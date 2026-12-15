@@ -1,4 +1,4 @@
-"""Production WSGI entrypoint for PlexyTrack.
+"""Production WSGI entrypoint for Simklarr.
 
 Served by waitress (see the Dockerfile). Importing this module runs the same
 one-time startup initialization as ``python app.py`` and exposes the Flask

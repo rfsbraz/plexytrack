@@ -1,5 +1,6 @@
 import difflib
 import logging
+import os
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -8,6 +9,20 @@ from typing import Dict, Optional, Tuple, Union
 from plexapi.exceptions import NotFound
 
 logger = logging.getLogger(__name__)
+
+
+def env_get(name: str, default=None):
+    """Read a SIMKLARR_* setting, falling back to its legacy PLEXYTRACK_* name.
+
+    ``name`` is the new name, e.g. ``SIMKLARR_CONFIG_DIR``. Empty values count
+    as unset so a blank new variable does not hide a configured legacy one.
+    """
+    legacy = "PLEXYTRACK_" + name[len("SIMKLARR_"):]
+    for key in (name, legacy):
+        value = os.environ.get(key)
+        if value not in (None, ""):
+            return value
+    return default
 
 # \W is unicode-aware, so CJK/Cyrillic/etc. titles survive normalization
 # instead of collapsing to an empty string (which would make every
