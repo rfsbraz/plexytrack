@@ -1,6 +1,6 @@
 [project]
 name = "plexytrack"
-version = "0.5.7"
+version = "0.5.8"
 description = "Sync Plex watch history, ratings and watchlists with Trakt and Simkl."
 readme = "README.md"
 license = "MIT"
