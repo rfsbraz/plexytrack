@@ -91,6 +91,8 @@ from simkl_utils import (
     apply_simkl_ratings,
     sync_ratings_both,
     RATINGS_WINNERS,
+    ratings_import_pending,
+    mark_ratings_imported,
     get_simkl_last_activities,
     has_simkl_category_changed,
     update_saved_activities,
@@ -1452,7 +1454,7 @@ def _sync_ratings(sync_plex, headers, selected_user, simkl_activities) -> bool:
         if stop_event.is_set():
             logger.info("Sync cancelled")
             return False
-        changed = any(
+        changed = ratings_import_pending() or any(
             has_simkl_category_changed(key, simkl_activities)[0]
             for key in ("movies.rated_at", "tv_shows.rated_at", "anime.rated_at")
         )
@@ -1478,17 +1480,27 @@ def _sync_ratings(sync_plex, headers, selected_user, simkl_activities) -> bool:
             if stop_event.is_set():
                 logger.info("Sync cancelled")
                 return False
-            m_changed, _ = has_simkl_category_changed("movies.rated_at", simkl_activities)
-            tv_changed, _ = has_simkl_category_changed("tv_shows.rated_at", simkl_activities)
-            anime_changed, _ = has_simkl_category_changed("anime.rated_at", simkl_activities)
-            if not (m_changed or tv_changed or anime_changed):
-                logger.info("Skipping Simkl ratings import (delta): unchanged since last sync")
-            else:
-                try:
-                    apply_simkl_ratings(sync_plex, headers)
-                except Exception as exc:
-                    logger.error("Ratings sync (Simkl -> Plex) failed: %s", exc)
+            _import_simkl_ratings(sync_plex, headers, simkl_activities)
     return True
+
+
+def _import_simkl_ratings(sync_plex, headers, simkl_activities) -> None:
+    """Import Simkl ratings into Plex.
+
+    Runs when rated_at moved, and once on the first run of a version that fixed
+    the import, because the saved snapshot cannot say whether it ever worked.
+    """
+    m_changed, _ = has_simkl_category_changed("movies.rated_at", simkl_activities)
+    tv_changed, _ = has_simkl_category_changed("tv_shows.rated_at", simkl_activities)
+    anime_changed, _ = has_simkl_category_changed("anime.rated_at", simkl_activities)
+    if not (m_changed or tv_changed or anime_changed or ratings_import_pending()):
+        logger.info("Skipping Simkl ratings import (delta): unchanged since last sync")
+        return
+    try:
+        if apply_simkl_ratings(sync_plex, headers):
+            mark_ratings_imported()
+    except Exception as exc:
+        logger.error("Ratings sync (Simkl -> Plex) failed: %s", exc)
 
 
 def _sync_inner():

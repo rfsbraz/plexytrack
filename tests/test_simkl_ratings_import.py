@@ -86,23 +86,36 @@ RESPONSE = {
     ],
 }
 
-# Plex guid -> (title, rating Simkl holds for it)
+# Plex guid -> rating Simkl holds for it, and the kind of Plex item it belongs to
 EXPECTED = {
-    "imdb://tt9000001": 8.0,
-    "imdb://tt9000002": 6.0,
-    "imdb://tt9100001": 9.0,
-    "tvdb://8102": 5.0,
-    "anidb://66001": 10.0,
-    "imdb://tt9200002": 7.0,
+    "imdb://tt9000001": (8.0, "movie"),
+    "imdb://tt9000002": (6.0, "movie"),
+    "imdb://tt9100001": (9.0, "show"),
+    "tvdb://8102": (5.0, "show"),
+    "anidb://66001": (10.0, "show"),
+    "imdb://tt9200002": (7.0, "show"),
 }
+
+
+def _plex(kind):
+    item = MagicMock()
+    item.type = kind
+    item.userRating = None
+    return item
 
 
 @pytest.fixture
 def simkl(monkeypatch):
-    resp = MagicMock(content=b"{}")
-    resp.json.return_value = RESPONSE
     calls = []
-    monkeypatch.setattr(su, "simkl_request", lambda *a, **k: calls.append(a) or resp)
+
+    def fake(method, endpoint, headers, **kwargs):
+        calls.append((method, endpoint))
+        resp = MagicMock(content=b"{}")
+        kind = endpoint.split("/")[3] if endpoint.count("/") >= 3 else None
+        resp.json.return_value = {kind: RESPONSE[kind]} if kind in RESPONSE else RESPONSE
+        return resp
+
+    monkeypatch.setattr(su, "simkl_request", fake)
     return calls
 
 
@@ -127,25 +140,52 @@ def test_anime_rows_are_read(simkl):
     assert sorted(i["ids"]["simkl"] for i in anime) == [9201, 9202, 9203]
 
 
+def test_ratings_are_fetched_one_type_at_a_time(simkl):
+    su.fetch_simkl_ratings({})
+
+    every = ",".join(str(n) for n in range(1, 11))
+    assert simkl == [
+        ("GET", f"/sync/ratings/movies/{every}"),
+        ("GET", f"/sync/ratings/shows/{every}"),
+        ("GET", f"/sync/ratings/anime/{every}"),
+    ]
+
+
+def test_a_failed_type_raises_in_strict_mode_and_is_skipped_otherwise(monkeypatch):
+    def fake(method, endpoint, headers, **kwargs):
+        if "/anime/" in endpoint:
+            raise RuntimeError("down")
+        resp = MagicMock(content=b"{}")
+        kind = endpoint.split("/")[3]
+        resp.json.return_value = {kind: RESPONSE[kind]}
+        return resp
+
+    monkeypatch.setattr(su, "simkl_request", fake)
+
+    with pytest.raises(RuntimeError):
+        su.fetch_simkl_ratings({}, strict=True)
+    assert len(su.fetch_simkl_ratings({})) == 6
+
+
 def test_ratings_are_applied_to_matching_plex_items(simkl, monkeypatch):
-    library = {guid: MagicMock() for guid in EXPECTED}
+    library = {guid: _plex(kind) for guid, (_, kind) in EXPECTED.items()}
     monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: library.get(guid))
 
     su.apply_simkl_ratings(MagicMock(), {})
 
-    for guid, rating in EXPECTED.items():
+    for guid, (rating, _) in EXPECTED.items():
         library[guid].rate.assert_called_once_with(rating)
 
 
 def test_unrated_items_are_not_rated(simkl, monkeypatch):
     asked = []
-    unrated = {"imdb://tt9000003", "tvdb://8103"}
-    library = {g: MagicMock() for g in unrated}
+    unrated = {"imdb://tt9000003": "movie", "tvdb://8103": "show"}
+    library = {g: _plex(k) for g, k in unrated.items()}
     monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: asked.append(guid) or library.get(guid))
 
     su.apply_simkl_ratings(MagicMock(), {})
 
-    assert not unrated & set(asked)
+    assert not set(unrated) & set(asked)
     for item in library.values():
         item.rate.assert_not_called()
 
@@ -156,3 +196,83 @@ def test_a_response_without_rows_rates_nothing(monkeypatch):
     monkeypatch.setattr(su, "simkl_request", lambda *a, **k: resp)
 
     assert su.fetch_simkl_ratings({}) == []
+
+
+def _fetch(monkeypatch, payload):
+    resp = MagicMock(content=b"{}")
+    resp.json.return_value = payload
+    monkeypatch.setattr(su, "simkl_request", lambda *a, **k: resp)
+    return su.fetch_simkl_ratings({})
+
+
+class TestPlexItemTypeMustMatch:
+    def _apply(self, monkeypatch, row, library):
+        ratings = _fetch(monkeypatch, row)
+        monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: library.get(guid))
+        su.apply_simkl_ratings(MagicMock(), {}, ratings)
+
+    def test_an_anime_row_does_not_rate_a_movie_with_the_same_tvdb_id(self, monkeypatch):
+        movie = _plex("movie")
+        row = {"anime": [{"user_rating": 9, "show": {"title": "Tidewater Club", "ids": {"tvdb": "555"}}}]}
+
+        self._apply(monkeypatch, row, {"tvdb://555": movie})
+
+        movie.rate.assert_not_called()
+
+    def test_an_anime_row_rates_the_show_with_that_id(self, monkeypatch):
+        show = _plex("show")
+        row = {"anime": [{"user_rating": 9, "show": {"title": "Tidewater Club", "ids": {"tvdb": "555"}}}]}
+
+        self._apply(monkeypatch, row, {"tvdb://555": show})
+
+        show.rate.assert_called_once_with(9.0)
+
+    def test_a_movie_row_does_not_rate_a_show_with_the_same_tmdb_id(self, monkeypatch):
+        show = _plex("show")
+        row = {"movies": [{"user_rating": 7, "movie": {"title": "Salt Lines", "ids": {"tmdb": "5501"}}}]}
+
+        self._apply(monkeypatch, row, {"tmdb://5501": show})
+
+        show.rate.assert_not_called()
+
+    def test_an_anime_movie_rates_the_plex_movie(self, monkeypatch):
+        movie = _plex("movie")
+        row = {"anime": [{"anime_type": "movie", "user_rating": 8, "show": {"title": "Lantern Film", "ids": {"tvdb": "556"}}}]}
+
+        self._apply(monkeypatch, row, {"tvdb://556": movie})
+
+        movie.rate.assert_called_once_with(8.0)
+
+    def test_a_later_id_can_match_when_the_first_one_is_the_wrong_type(self, monkeypatch):
+        show = _plex("show")
+        row = {"shows": [{"user_rating": 6, "show": {"title": "River Atlas", "ids": {"tmdb": "5502", "tvdb": "8502"}}}]}
+
+        self._apply(monkeypatch, row, {"tmdb://5502": _plex("movie"), "tvdb://8502": show})
+
+        show.rate.assert_called_once_with(6.0)
+
+
+class TestZeroAndMissingData:
+    def test_a_rating_of_zero_is_the_same_as_no_rating(self, monkeypatch):
+        ratings = _fetch(monkeypatch, {"movies": [{"user_rating": 0, "movie": {"ids": {"imdb": "tt9000009"}}}]})
+        movie = _plex("movie")
+        monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: movie)
+
+        su.apply_simkl_ratings(MagicMock(), {}, ratings)
+
+        assert ratings[0]["rating"] is None
+        movie.rate.assert_not_called()
+
+    @pytest.mark.parametrize("payload", [
+        {"movies": None, "shows": None, "anime": None},
+        {"anime": None},
+        {"movies": [None, {"user_rating": 5, "movie": None}], "shows": [{"user_rating": 5, "show": None}]},
+        {"shows": [{"user_rating": 5}], "anime": [{"user_rating": 5, "show": "text"}]},
+        [],
+        None,
+    ])
+    def test_null_lists_rows_and_media_do_not_crash(self, monkeypatch, payload):
+        ratings = _fetch(monkeypatch, payload)
+        monkeypatch.setattr(su, "find_item_by_guid", lambda plex, guid: None)
+
+        su.apply_simkl_ratings(MagicMock(), {}, ratings)

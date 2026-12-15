@@ -220,6 +220,10 @@ class TestPlexWins:
 
 
 class TestOneDirectionIsUnchanged:
+    @pytest.fixture(autouse=True)
+    def _first_import_done(self, monkeypatch):
+        monkeypatch.setattr(app, "ratings_import_pending", lambda: False)
+
     def _run(self, monkeypatch, direction, owner=True, changed=True):
         calls = []
         monkeypatch.setattr(app, "SYNC_RATINGS", True)
@@ -253,6 +257,18 @@ class TestOneDirectionIsUnchanged:
         app._sync_ratings(MagicMock(), {}, {"is_owner": True}, {})
 
         assert seen == [("plex", {"simkl_changed": False})]
+
+    def test_both_forces_the_first_import_even_when_nothing_changed(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(app, "ratings_import_pending", lambda: True)
+        monkeypatch.setattr(app, "sync_ratings_both", lambda plex, headers, winner, **k: seen.append(k))
+        monkeypatch.setattr(app, "has_simkl_category_changed", lambda key, acts: (False, None))
+        monkeypatch.setattr(app, "SYNC_RATINGS", True)
+        monkeypatch.setattr(app, "RATINGS_SYNC_DIRECTION", app.DIRECTION_BOTH)
+
+        app._sync_ratings(MagicMock(), {}, {"is_owner": True}, {})
+
+        assert seen == [{"simkl_changed": True}]
 
     def test_both_for_a_managed_user_still_only_pushes(self, monkeypatch):
         assert self._run(monkeypatch, app.DIRECTION_BOTH, owner=False) == ["push"]
@@ -324,3 +340,40 @@ class TestSetting:
         app.save_settings()
 
         assert "ratings_conflict_winner" not in json.loads(settings.read_text())
+
+
+class TestFirstImportMarker:
+    @pytest.fixture
+    def marks(self, monkeypatch):
+        marks = []
+        monkeypatch.setattr(su, "mark_ratings_imported", lambda: marks.append(1))
+        monkeypatch.setattr(su, "_push_ratings", lambda *a, **k: None)
+        return marks
+
+    @pytest.mark.parametrize("winner", ["simkl", "plex"])
+    def test_a_finished_import_marks_it(self, monkeypatch, marks, winner):
+        monkeypatch.setattr(su, "fetch_simkl_ratings", lambda *a, **k: [])
+        monkeypatch.setattr(su, "apply_simkl_ratings", lambda *a, **k: True)
+
+        su.sync_ratings_both(MagicMock(), {}, winner)
+
+        assert marks == [1]
+
+    @pytest.mark.parametrize("winner", ["simkl", "plex"])
+    def test_a_failed_import_does_not(self, monkeypatch, marks, winner):
+        monkeypatch.setattr(su, "fetch_simkl_ratings", lambda *a, **k: [])
+        monkeypatch.setattr(su, "apply_simkl_ratings", lambda *a, **k: False)
+
+        su.sync_ratings_both(MagicMock(), {}, winner)
+
+        assert marks == []
+
+    def test_an_unreadable_simkl_does_not_when_simkl_wins(self, monkeypatch, marks):
+        def boom(*a, **k):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(su, "fetch_simkl_ratings", boom)
+
+        su.sync_ratings_both(MagicMock(), {}, "simkl")
+
+        assert marks == []

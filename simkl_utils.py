@@ -39,6 +39,14 @@ ACTIVITIES_FILE = os.path.join(STATE_DIR, "simkl_activities.json")
 RATINGS_WINNER_SIMKL = "simkl"
 RATINGS_WINNER_PLEX = "plex"
 RATINGS_WINNERS = (RATINGS_WINNER_SIMKL, RATINGS_WINNER_PLEX)
+# Written after a full Simkl -> Plex ratings import. 0.6.0 saved the rated_at
+# snapshot on every run even though it parsed no ratings, so the snapshot alone
+# cannot tell whether the import ever worked. Bump the version to import again.
+RATINGS_IMPORT_FILE = os.path.join(STATE_DIR, "simkl_ratings_import.json")
+RATINGS_IMPORT_VERSION = 1
+# Simkl caps one /sync/ratings call at 20,000 items (400 max_items), so ratings are
+# fetched per type, and only for rated items (scores 1 to 10).
+RATING_SCORES = ",".join(str(n) for n in range(1, 11))
 SIMKL_LIST_STATUSES = {"plantowatch", "watching", "completed", "hold", "dropped"}
 
 
@@ -1596,31 +1604,37 @@ def sync_simkl_ratings(plex, headers, simkl_ratings: Optional[List[dict]] = None
 
 
 def fetch_simkl_ratings(headers, strict: bool = False) -> List[dict]:
-    """Return all ratings from Simkl. With ``strict`` a failed read raises."""
-    try:
-        resp = simkl_request("GET", "/sync/ratings", headers)
-        data = resp.json() if resp.content else {}
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Failed to fetch ratings from Simkl: %s", exc)
-        if strict:
-            raise
-        return []
+    """Return the rated items from Simkl, one request per type.
 
-    # Each row is a watchlist entry: the score is user_rating (null when unrated)
-    # and the ids sit inside movie or show. Anime rows use show too.
+    Each row is a watchlist entry: the score is ``user_rating`` and the ids sit
+    inside ``movie`` or ``show`` (anime rows use ``show`` too). A rating of 0 counts
+    as no rating. With ``strict`` a failed read raises.
+    """
     items: List[dict] = []
     for list_key, media_key in (("movies", "movie"), ("shows", "show"), ("anime", "show")):
+        try:
+            resp = simkl_request("GET", f"/sync/ratings/{list_key}/{RATING_SCORES}", headers)
+            data = resp.json() if resp.content else {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to fetch %s ratings from Simkl: %s", list_key, exc)
+            if strict:
+                raise
+            continue
+        if not isinstance(data, dict):
+            continue
         for row in data.get(list_key) or []:
-            media = row.get(media_key) or {}
+            media = row.get(media_key) if isinstance(row, dict) else None
+            if not isinstance(media, dict):
+                continue
             kind = "movie" if row.get("anime_type") == "movie" else media_key
-            items.append({"type": kind, "ids": media.get("ids") or {}, "rating": row.get("user_rating")})
+            items.append({"type": kind, "ids": media.get("ids") or {}, "rating": row.get("user_rating") or None})
     return items
 
 
 def _same_type(plex_item, kind: str) -> bool:
-    """False only when the Plex item is known to be a movie where a show is meant, or the reverse."""
+    """Movies only match movies. Shows and anime only match shows."""
     plex_kind = getattr(plex_item, "type", None)
-    return not isinstance(plex_kind, str) or (plex_kind == "movie") == (kind == "movie")
+    return isinstance(plex_kind, str) and (plex_kind == "movie") == (kind == "movie")
 
 
 def _plex_user_rating(item) -> Optional[float]:
@@ -1635,23 +1649,26 @@ def apply_simkl_ratings(
     *,
     keep_plex: bool = False,
     only_differing: bool = False,
-):
+) -> bool:
     """Apply ratings from Simkl to matching Plex items.
 
     ``keep_plex`` leaves items that Plex already rates alone.
     ``only_differing`` skips items whose Plex rating already matches.
+    Returns ``False`` if the ratings could not be read, so the caller can try again.
     """
     if ratings is None:
-        ratings = fetch_simkl_ratings(headers)
+        try:
+            ratings = fetch_simkl_ratings(headers, strict=True)
+        except Exception:  # noqa: BLE001
+            return False
     count = 0
     for item in ratings:
         ids = item.get("ids", {})
         rating = item.get("rating")
-        if rating is None:
+        if not rating:
             continue
 
         guids = [f"{key}://{ids[key]}" for key in ("imdb", "tmdb", "tvdb", "anidb") if ids.get(key)]
-        guid = guids[0] if guids else None
         plex_item = next(
             (i for i in (find_item_by_guid(plex, g) for g in guids) if i and _same_type(i, item["type"])),
             None,
@@ -1669,10 +1686,11 @@ def apply_simkl_ratings(
             plex_item.rate(float(rating))
             count += 1
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Failed to rate item %s: %s", guid, exc)
+            logger.debug("Failed to rate item %s: %s", guids[0], exc)
 
     if count:
         logger.info("Applied %d ratings from Simkl to Plex", count)
+    return True
 
 
 def _push_ratings(plex, headers, simkl_ratings=None):
@@ -1690,11 +1708,12 @@ def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
     Simkl rates differently, and Simkl's rating goes to Plex. Plex wins: Plex
     ratings are pushed and Simkl never overwrites a rating Plex already has.
     A title rated on only one side reaches the other side either way.
+    A finished import marks the first full import as done.
     """
     if winner == RATINGS_WINNER_PLEX:
         _push_ratings(plex, headers)
-        if simkl_changed:
-            apply_simkl_ratings(plex, headers, keep_plex=True)
+        if simkl_changed and apply_simkl_ratings(plex, headers, keep_plex=True):
+            mark_ratings_imported()
         return
     try:
         simkl_ratings = fetch_simkl_ratings(headers, strict=True)
@@ -1702,4 +1721,23 @@ def sync_ratings_both(plex, headers, winner: str, simkl_changed: bool = True):
         logger.error("Ratings sync skipped: Simkl ratings could not be read")
         return
     _push_ratings(plex, headers, simkl_ratings)
-    apply_simkl_ratings(plex, headers, simkl_ratings, only_differing=True)
+    if apply_simkl_ratings(plex, headers, simkl_ratings, only_differing=True):
+        mark_ratings_imported()
+
+
+def ratings_import_pending() -> bool:
+    """True until a full ratings import has run on this version."""
+    try:
+        with open(RATINGS_IMPORT_FILE, "r", encoding="utf-8") as f:
+            return json.load(f).get("version", 0) < RATINGS_IMPORT_VERSION
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def mark_ratings_imported() -> None:
+    try:
+        os.makedirs(os.path.dirname(RATINGS_IMPORT_FILE), exist_ok=True)
+        with open(RATINGS_IMPORT_FILE, "w", encoding="utf-8") as f:
+            json.dump({"version": RATINGS_IMPORT_VERSION}, f)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to save the ratings import marker: %s", exc)
