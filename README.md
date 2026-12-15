@@ -198,7 +198,7 @@ What the preview does not reproduce exactly:
 
 - [`llms.txt`](llms.txt) points an agent at the right files.
 - [`docs/recipes.md`](docs/recipes.md) pairs plain-English setups with the settings or env vars that produce them.
-- [`skills/simklarr/SKILL.md`](skills/simklarr/SKILL.md) is an installable agent skill. It writes the config, runs `--validate`, runs `--dry-run`, and asks you before the first real sync. Install it with the skills CLI (`npx skills add rfsbraz/simklarr --skill simklarr`) or copy the `skills/simklarr` folder into your agent's skills folder.
+- [`skills/simklarr/SKILL.md`](skills/simklarr/SKILL.md) is an installable agent skill. It shows you the config changes and writes them once you agree, runs `--validate` and `--dry-run`, and asks you again before the first real sync. Install it with the skills CLI (`npx skills add rfsbraz/simklarr --skill simklarr`) or copy the `skills/simklarr` folder into your agent's skills folder.
 
 ## Quick Start
 

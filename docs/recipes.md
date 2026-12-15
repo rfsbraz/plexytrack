@@ -131,4 +131,4 @@ python -m simklarr --validate --json
 python -m simklarr --dry-run --report-json -
 ```
 
-`--validate` checks the files, the credentials, the token state and the Plex and Simkl connections. `--dry-run` lists what one sync would add on each side, with a reason for each item. Neither syncs, writes a file or refreshes a token.
+`--validate` checks the files, the credentials, the token state and the Plex and Simkl connections. `--dry-run` lists what one sync would add on each side, with a reason for each item. Neither syncs or refreshes a token. `--validate` writes no file. `--dry-run` writes only the file named by `--report-json PATH`, the only file it writes, and nothing when the report goes to stdout (`--report-json -`).

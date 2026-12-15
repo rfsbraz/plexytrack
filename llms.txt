@@ -2,7 +2,7 @@
 
 > Simklarr is a self-hosted app that syncs Plex watch history, ratings and watchlists with Simkl. It runs in Docker and is set up three ways: the web UI, environment variables (SIMKLARR_* with a PLEXYTRACK_* fallback) and settings.json in the config folder.
 
-Agents: write settings with the schemas below, run `python -m simklarr --validate`, then `python -m simklarr --dry-run --report-json -`, and ask the user before the first real sync. Neither command syncs, writes a file or refreshes a token. Plex sign-in, Simkl authorization, the provider choice and the Plex user are picked in the web UI.
+Agents: write settings with the schemas below, run `python -m simklarr --validate`, then `python -m simklarr --dry-run --report-json -`, and ask the user before changing the config and again before the first real sync. Neither command syncs or refreshes a token, and --validate writes nothing. --dry-run writes nothing except the file named by --report-json PATH, the only file it writes. Plex sign-in, Simkl authorization, the provider choice and the Plex user are picked in the web UI.
 
 ## Setup
 
