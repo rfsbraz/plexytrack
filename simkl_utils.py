@@ -1567,11 +1567,15 @@ def fetch_simkl_ratings(headers) -> List[dict]:
         logger.error("Failed to fetch ratings from Simkl: %s", exc)
         return []
 
+    # Each row is a watchlist entry: the score is user_rating (null when unrated)
+    # and the ids sit inside movie or show. Anime rows use show too.
     items: List[dict] = []
-    for m in data.get("movies", []):
-        items.append({"type": "movie", "ids": m.get("ids", {}), "rating": m.get("rating")})
-    for s in data.get("shows", []):
-        items.append({"type": "show", "ids": s.get("ids", {}), "rating": s.get("rating")})
+    for list_key, media_key in (("movies", "movie"), ("shows", "show"), ("anime", "show")):
+        for row in data.get(list_key) or []:
+            media = row.get(media_key) or {}
+            items.append(
+                {"type": media_key, "ids": media.get("ids") or {}, "rating": row.get("user_rating")}
+            )
     return items
 
 
@@ -1592,6 +1596,8 @@ def apply_simkl_ratings(plex, headers):
             guid = f"tmdb://{ids['tmdb']}"
         elif ids.get("tvdb"):
             guid = f"tvdb://{ids['tvdb']}"
+        elif ids.get("anidb"):
+            guid = f"anidb://{ids['anidb']}"
         if not guid:
             continue
 
