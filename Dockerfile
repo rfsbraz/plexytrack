@@ -21,6 +21,11 @@ FROM python:3.12-slim
 
 ENV PATH="/opt/venv/bin:$PATH"
 
+LABEL org.opencontainers.image.title="Simklarr" \
+      org.opencontainers.image.description="Sync Plex watch history, ratings and watchlists with Simkl." \
+      org.opencontainers.image.source="https://github.com/rfsbraz/simklarr" \
+      org.opencontainers.image.licenses="MIT"
+
 # /config and /state are the mount points for the volumes. The app only starts
 # when both are mounted volumes. The directories are created here so the
 # entrypoint can fix their ownership: it starts as root, gives PUID:PGID

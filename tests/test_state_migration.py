@@ -5,8 +5,8 @@ import importlib
 def setup_modules(tmp_path, monkeypatch):
     config_dir = tmp_path / "config"
     state_dir = tmp_path / "state"
-    monkeypatch.setenv("PLEXYTRACK_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("PLEXYTRACK_STATE_DIR", str(state_dir))
+    monkeypatch.setenv("SIMKLARR_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("SIMKLARR_STATE_DIR", str(state_dir))
     plex_utils = importlib.reload(importlib.import_module("plex_utils"))
     app = importlib.reload(importlib.import_module("app"))
     return plex_utils, app, config_dir, state_dir

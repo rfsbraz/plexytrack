@@ -322,8 +322,8 @@ def test_hsts_only_on_https(env, client):
 # 10. Host allowlist + request size limit
 # --------------------------------------------------------------------------- #
 def test_host_allowlist_rejects_unknown_host(env, client, monkeypatch):
-    monkeypatch.setattr(app_module, "ALLOWED_HOSTS", ("plexytrack.example.com",))
-    assert client.get("/login", headers={"Host": "plexytrack.example.com"}).status_code == 200
+    monkeypatch.setattr(app_module, "ALLOWED_HOSTS", ("simklarr.example.com",))
+    assert client.get("/login", headers={"Host": "simklarr.example.com"}).status_code == 200
     assert client.get("/login", headers={"Host": "evil.com"}).status_code == 400
 
 
@@ -366,7 +366,7 @@ def test_exposure_selfcheck_passes_when_hardened(env, monkeypatch, caplog):
     monkeypatch.setenv("FLASK_SECRET_KEY", "x" * 64)
     monkeypatch.setattr(app_module, "SECURE_COOKIES", True)
     monkeypatch.setattr(app_module, "TRUSTED_PROXY_COUNT", 1)
-    monkeypatch.setattr(app_module, "ALLOWED_HOSTS", ("plexytrack.example.com",))
+    monkeypatch.setattr(app_module, "ALLOWED_HOSTS", ("simklarr.example.com",))
     monkeypatch.setattr(app_module, "WEBHOOK_TOKEN", "s3cret")
     monkeypatch.setattr(app_module, "load_credentials", lambda: {"is_default": False})
     with caplog.at_level(logging.INFO):

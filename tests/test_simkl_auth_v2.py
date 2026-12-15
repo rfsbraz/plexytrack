@@ -14,18 +14,18 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-_TMP = tempfile.mkdtemp(prefix="plexytrack_test_")
-os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
-os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
-os.makedirs(os.environ["PLEXYTRACK_CONFIG_DIR"], exist_ok=True)
-os.makedirs(os.environ["PLEXYTRACK_STATE_DIR"], exist_ok=True)
+_TMP = tempfile.mkdtemp(prefix="simklarr_test_")
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
+os.makedirs(os.environ["SIMKLARR_CONFIG_DIR"], exist_ok=True)
+os.makedirs(os.environ["SIMKLARR_STATE_DIR"], exist_ok=True)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app  # noqa: E402
 import simkl_auth  # noqa: E402
 
-REDIRECT = "https://plexytrack.example/oauth/simkl"
+REDIRECT = "https://simklarr.example/oauth/simkl"
 V2_ID = "v2-client-id"
 V2_SECRET = "v2-secret-value"
 V1_ID = "v1-client-id"

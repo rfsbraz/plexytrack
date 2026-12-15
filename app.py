@@ -277,7 +277,7 @@ HSTS_ENABLED = _env_flag("SIMKLARR_HSTS", True)
 HSTS_MAX_AGE = _env_int("SIMKLARR_HSTS_MAX_AGE", 31536000)  # 1 year
 
 # CSRF protection settings
-CSRF_COOKIE_NAME = "plexytrack_csrf"
+CSRF_COOKIE_NAME = "simklarr_csrf"
 CSRF_HEADER_NAMES = ("X-CSRFToken", "X-CSRF-Token")
 CSRF_FORM_FIELD = "_csrf_token"
 # Endpoints that must accept unauthenticated / cross-context POSTs.

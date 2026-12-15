@@ -2,7 +2,7 @@
 
 Requests /login on the local server and exits 0 when it answers 200. /login is
 the one page that needs no session, so it works before anyone has signed in.
-When PLEXYTRACK_ALLOWED_HOSTS is set the Host header must match it, so the
+When SIMKLARR_ALLOWED_HOSTS (or the legacy PLEXYTRACK_ALLOWED_HOSTS) is set the Host header must match it, so the
 first entry is sent as the Host.
 """
 
@@ -17,7 +17,11 @@ def check(port: int = PORT) -> int:
     headers = {}
     allowed = [
         h.strip()
-        for h in os.environ.get("PLEXYTRACK_ALLOWED_HOSTS", "").split(",")
+        for h in (
+            os.environ.get("SIMKLARR_ALLOWED_HOSTS")
+            or os.environ.get("PLEXYTRACK_ALLOWED_HOSTS")
+            or ""
+        ).split(",")
         if h.strip()
     ]
     if allowed:

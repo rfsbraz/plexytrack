@@ -8,9 +8,9 @@ import tempfile
 
 import requests
 
-_TMP = tempfile.mkdtemp(prefix="plexytrack_simkl_only_")
-os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
-os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
+_TMP = tempfile.mkdtemp(prefix="simklarr_simkl_only_")
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

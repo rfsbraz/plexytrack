@@ -8,7 +8,7 @@ set -euo pipefail
 image="${1:?usage: smoke-test.sh IMAGE}"
 timeout="${SMOKE_TIMEOUT:-150}"
 work="$(mktemp -d)"
-name="plexytrack-smoke"
+name="simklarr-smoke"
 
 cleanup() {
     docker rm -f "$name" >/dev/null 2>&1 || true

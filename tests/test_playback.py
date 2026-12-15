@@ -12,11 +12,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 # app import needs config/state dirs
-_TMP = tempfile.mkdtemp(prefix="plexytrack_pb_")
-os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
-os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
-os.makedirs(os.environ["PLEXYTRACK_CONFIG_DIR"], exist_ok=True)
-os.makedirs(os.environ["PLEXYTRACK_STATE_DIR"], exist_ok=True)
+_TMP = tempfile.mkdtemp(prefix="simklarr_pb_")
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
+os.makedirs(os.environ["SIMKLARR_CONFIG_DIR"], exist_ok=True)
+os.makedirs(os.environ["SIMKLARR_STATE_DIR"], exist_ok=True)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

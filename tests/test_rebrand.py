@@ -8,8 +8,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 _TMP = tempfile.mkdtemp(prefix="simklarr_brand_")
-os.environ.setdefault("PLEXYTRACK_CONFIG_DIR", os.path.join(_TMP, "config"))
-os.environ.setdefault("PLEXYTRACK_STATE_DIR", os.path.join(_TMP, "state"))
+os.environ.setdefault("SIMKLARR_CONFIG_DIR", os.path.join(_TMP, "config"))
+os.environ.setdefault("SIMKLARR_STATE_DIR", os.path.join(_TMP, "state"))
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -96,3 +96,28 @@ def test_no_url_points_at_the_old_repo():
         if "rfsbraz/plexytrack" in text:
             hits.append(name)
     assert hits == []
+
+
+def test_csrf_cookie_is_named_for_simklarr():
+    assert app.CSRF_COOKIE_NAME == "simklarr_csrf"
+    assert "simklarr_csrf" in (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+
+
+def test_theme_key_is_renamed_and_the_old_key_is_still_read():
+    for name in ("static/app.js", "templates/login.html", "templates/account_password.html"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "'simklarr-theme'" in text, name
+        # A saved theme under the old key keeps applying.
+        assert "getItem('plexytrack-theme')" in text, name
+        assert "setItem('plexytrack-theme'" not in text, name
+
+
+def test_users_page_state_key_is_renamed():
+    text = (ROOT / "templates" / "users.html").read_text(encoding="utf-8")
+    assert "simklarrUsersState" in text
+    assert "plexytrackUsersState" not in text
+
+
+def test_docker_scripts_use_the_simklarr_name():
+    for name in (".github/workflows/docker-image.yml", ".github/scripts/smoke-test.sh"):
+        assert "plexytrack" not in (ROOT / name).read_text(encoding="utf-8").lower(), name

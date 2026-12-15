@@ -7,7 +7,7 @@
    * attach it as a header on same-origin mutating fetches and as a hidden
    * field on classic form submissions, so existing calls keep working without
    * per-call changes. */
-  const CSRF_COOKIE = 'plexytrack_csrf';
+  const CSRF_COOKIE = 'simklarr_csrf';
   const CSRF_HEADER = 'X-CSRFToken';
   const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS', 'TRACE'];
 
@@ -72,10 +72,10 @@
   }, true);
 
   /* ---- Theme ---- */
-  const THEME_KEY = 'plexytrack-theme';
+  const THEME_KEY = 'simklarr-theme';
 
   function getPreferredTheme() {
-    const stored = localStorage.getItem(THEME_KEY);
+    const stored = localStorage.getItem(THEME_KEY) || localStorage.getItem('plexytrack-theme');
     if (stored) return stored;
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }

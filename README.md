@@ -118,23 +118,23 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PLEXYTRACK_CONFIG_DIR` | `/config` | Where tokens, `settings.json` and credentials are stored. Must be a mounted volume. |
-| `PLEXYTRACK_STATE_DIR` | `/state` | Where sync state is stored. Must be a mounted volume. |
+| `SIMKLARR_CONFIG_DIR` | `/config` | Where tokens, `settings.json` and credentials are stored. Must be a mounted volume. |
+| `SIMKLARR_STATE_DIR` | `/state` | Where sync state is stored. Must be a mounted volume. |
 | `PUID` | `1000` | User ID the app runs as. Ownership of `/config` and `/state` is set to it on start. |
 | `PGID` | `1000` | Group ID the app runs as. |
 | `TZ` | `Europe/Madrid` in the compose file | Timezone for log timestamps. |
 | `PLEX_VERIFY_SSL` | `false` | Set to `true` to verify the Plex server certificate. |
 | `FLASK_SECRET_KEY` | random on each start | Session signing key. Set it to keep sessions across restarts. |
-| `PLEXYTRACK_TRUSTED_PROXY_COUNT` | `0` | Number of reverse proxies in front of the app. |
-| `PLEXYTRACK_SECURE_COOKIES` | `false` | Mark session and CSRF cookies `Secure` (use with HTTPS). |
-| `PLEXYTRACK_ALLOWED_HOSTS` | unset | Comma-separated Host allowlist. |
-| `PLEXYTRACK_WEBHOOK_TOKEN` | unset | Shared secret required on `/webhook?token=...`. |
-| `PLEXYTRACK_MIN_PASSWORD_LENGTH` | `8` | Minimum length for new passwords. |
-| `PLEXYTRACK_MAX_UPLOAD_MB` | `32` | Maximum request body size, which limits backup restores. |
-| `PLEXYTRACK_HSTS` | `true` | Send HSTS on HTTPS responses. |
-| `PLEXYTRACK_HSTS_MAX_AGE` | `31536000` | HSTS max-age in seconds. |
-| `PLEXYTRACK_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
-| `PLEXYTRACK_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
+| `SIMKLARR_TRUSTED_PROXY_COUNT` | `0` | Number of reverse proxies in front of the app. |
+| `SIMKLARR_SECURE_COOKIES` | `false` | Mark session and CSRF cookies `Secure` (use with HTTPS). |
+| `SIMKLARR_ALLOWED_HOSTS` | unset | Comma-separated Host allowlist. |
+| `SIMKLARR_WEBHOOK_TOKEN` | unset | Shared secret required on `/webhook?token=...`. |
+| `SIMKLARR_MIN_PASSWORD_LENGTH` | `8` | Minimum length for new passwords. |
+| `SIMKLARR_MAX_UPLOAD_MB` | `32` | Maximum request body size, which limits backup restores. |
+| `SIMKLARR_HSTS` | `true` | Send HSTS on HTTPS responses. |
+| `SIMKLARR_HSTS_MAX_AGE` | `31536000` | HSTS max-age in seconds. |
+| `SIMKLARR_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `SIMKLARR_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
 
 ## Quick Start
 
@@ -160,7 +160,7 @@ Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbra
 3. Start the container with `docker run`:
 
    ```
-   docker run -d --name plexytrack --restart unless-stopped \
+   docker run -d --name simklarr --restart unless-stopped \
      -p 5030:5030 --env-file .env \
      -v "$(pwd)/config:/config" -v "$(pwd)/state:/state" \
      ghcr.io/rfsbraz/simklarr:latest
@@ -192,7 +192,7 @@ Once configured, Simklarr will keep your libraries in sync on the schedule you c
 ### Container notes
 
 - The app does not run as root. On start the container gives `PUID:PGID` (default `1000:1000`) ownership of `/config` and `/state` when they do not already have it, then drops to that user. Existing folders owned by root keep working. Set `PUID` and `PGID` to match the owner of your folders if you want them to stay that way. If you start the container with `--user`, it runs as that user and changes nothing.
-- The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `PLEXYTRACK_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
+- The container has a health check that requests `/login` on port 5030 every 30 seconds. If you set `SIMKLARR_ALLOWED_HOSTS`, the check sends the first listed host so it is not rejected. `docker ps` shows the result.
 
 ### Collections and watchlists
 
@@ -372,7 +372,7 @@ That's it! The container will continue to sync your Plex account with Simkl acco
 
 ## Local development
 
-PlexyTrack needs Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+Simklarr needs Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync                    # create .venv from uv.lock, including pytest

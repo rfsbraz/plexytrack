@@ -120,11 +120,11 @@
           twoFACode: document.getElementById('twoFACode').value
         }
       };
-      localStorage.setItem('plexytrackUsersState', JSON.stringify(state));
+      localStorage.setItem('simklarrUsersState', JSON.stringify(state));
     }
 
     function loadState() {
-      const saved = localStorage.getItem('plexytrackUsersState');
+      const saved = localStorage.getItem('simklarrUsersState');
       if (!saved) return false;
       try {
         const state = JSON.parse(saved);
@@ -148,13 +148,13 @@
         if (currentStep >= 3 && selectedServer && authToken) setTimeout(() => loadUsers(), 200);
         return true;
       } catch (e) {
-        localStorage.removeItem('plexytrackUsersState');
+        localStorage.removeItem('simklarrUsersState');
         return false;
       }
     }
 
     function clearState() {
-      localStorage.removeItem('plexytrackUsersState');
+      localStorage.removeItem('simklarrUsersState');
       currentStep = 1; authToken = null; selectedServer = null; selectedUser = null;
       document.getElementById('email').value = '';
       document.getElementById('password').value = '';

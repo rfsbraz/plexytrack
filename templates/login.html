@@ -48,9 +48,9 @@
 
   <script>
     (function() {
-      const THEME_KEY = 'plexytrack-theme';
+      const THEME_KEY = 'simklarr-theme';
       function getPreferredTheme() {
-        const stored = localStorage.getItem(THEME_KEY);
+        const stored = localStorage.getItem(THEME_KEY) || localStorage.getItem('plexytrack-theme');
         if (stored) return stored;
         return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       }

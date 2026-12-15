@@ -1,7 +1,7 @@
 [project]
-name = "plexytrack"
+name = "simklarr"
 version = "0.5.7"
-description = "Sync Plex watch history, ratings and watchlists with Trakt and Simkl."
+description = "Sync Plex watch history, ratings and watchlists with Simkl."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -20,9 +20,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/rfsbraz/plexytrack"
-Issues = "https://github.com/rfsbraz/plexytrack/issues"
+Homepage = "https://github.com/rfsbraz/simklarr"
+Issues = "https://github.com/rfsbraz/simklarr/issues"
 
 [tool.uv]
-# PlexyTrack is an application run from the source tree, not an installable package.
+# Simklarr is an application run from the source tree, not an installable package.
 package = false

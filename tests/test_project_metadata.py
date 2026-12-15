@@ -50,13 +50,22 @@ def test_requirements_txt_is_exported_from_the_lock():
         assert locked[_normalize(name)] == version, line
 
 
+def test_project_is_named_simklarr_in_pyproject_and_lock():
+    project = _load("pyproject.toml")["project"]
+    assert project["name"] == "simklarr"
+    assert "Trakt" not in project["description"]
+    for url in _load("pyproject.toml")["project"]["urls"].values():
+        assert url.startswith("https://github.com/rfsbraz/simklarr")
+    assert "simklarr" in {p["name"] for p in _load("uv.lock")["package"]}
+
+
 def test_project_version_matches_app_version_markers():
     version = _load("pyproject.toml")["project"]["version"]
     lock_version = next(
-        p["version"] for p in _load("uv.lock")["package"] if p["name"] == "plexytrack"
+        p["version"] for p in _load("uv.lock")["package"] if p["name"] == "simklarr"
     )
     assert lock_version == version
-    for module in ("app.py", "simkl_utils.py", "trakt_utils.py"):
+    for module in ("app.py", "simkl_utils.py"):
         text = (ROOT / module).read_text()
         match = re.search(r'APP_VERSION = "v([^"]+)"\s+# x-release-please-version', text)
         assert match and match.group(1) == version, module

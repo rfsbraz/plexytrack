@@ -8,8 +8,8 @@ def test_creates_dirs_and_fails_without_bind_mount(tmp_path):
     config_dir = tmp_path / "config"
     state_dir = tmp_path / "state"
     env = os.environ.copy()
-    env["PLEXYTRACK_CONFIG_DIR"] = str(config_dir)
-    env["PLEXYTRACK_STATE_DIR"] = str(state_dir)
+    env["SIMKLARR_CONFIG_DIR"] = str(config_dir)
+    env["SIMKLARR_STATE_DIR"] = str(state_dir)
     # Ensure directories do not exist before startup
     assert not config_dir.exists()
     assert not state_dir.exists()
@@ -28,8 +28,8 @@ def test_creates_dirs_and_fails_without_bind_mount(tmp_path):
 
 def test_empty_directory_env_vars_fall_back_to_container_defaults():
     env = os.environ.copy()
-    env["PLEXYTRACK_CONFIG_DIR"] = ""
-    env["PLEXYTRACK_STATE_DIR"] = ""
+    env["SIMKLARR_CONFIG_DIR"] = ""
+    env["SIMKLARR_STATE_DIR"] = ""
     result = subprocess.run(
         [
             sys.executable,
