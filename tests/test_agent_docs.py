@@ -74,10 +74,22 @@ def test_skill_runs_validate_then_preview_then_asks_first():
     assert "does not run a sync" in body
 
 
+def test_skill_never_restarts_before_consent_and_checks_in_a_one_off_container():
+    steps = SKILL[SKILL.index("## Procedure"):SKILL.index("## Output contract")]
+    before_consent = steps[: steps.index("explicit yes")]
+    assert "docker compose run --rm --no-deps --entrypoint python" in before_consent
+    assert "Do not restart or recreate" in before_consent
+    assert "docker compose up -d" not in before_consent
+    assert "SIMKLARR_CONFIG_DIR" in before_consent and "/config" in before_consent
+
+
 def test_skill_only_uses_flags_the_cli_has():
     known = set(cli.build_parser()._option_string_actions)
-    used = set(re.findall(r"python -m simklarr[^\n`]*?(--[a-z-]+)", SKILL + RECIPES))
-    used |= set(re.findall(r"(?<= )(--[a-z-]+)(?=[ `.,])", SKILL))
+    used = {
+        flag
+        for tail in re.findall(r"-m simklarr([^\n]*)", SKILL + RECIPES)
+        for flag in re.findall(r"--[a-z-]+", tail)
+    }
     assert {"--validate", "--dry-run", "--report-json", "--json"} <= used
     assert used <= known, used - known
 

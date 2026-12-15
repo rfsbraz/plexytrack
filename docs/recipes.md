@@ -2,12 +2,14 @@
 
 Plain-English setups and the settings that produce them. Settings go in `settings.json` in the config folder, environment variables go in the container environment or `.env`. Both are described by [`schema/settings.schema.json`](../schema/settings.schema.json) and [`schema/env.schema.json`](../schema/env.schema.json). Every key is optional and a missing key keeps its default.
 
-Restart the container after editing `settings.json` so the running app loads it. Then check the result:
+Changes to `settings.json` and env vars apply when the container is recreated (`docker compose up -d`). Recreating starts the schedule again, so check first in a one-off container that reads the same files and starts nothing:
 
 ```
-python -m simklarr --validate
-python -m simklarr --dry-run
+docker compose run --rm --no-deps --entrypoint python simklarr -m simklarr --validate
+docker compose run --rm --no-deps --entrypoint python simklarr -m simklarr --dry-run
 ```
+
+Inside a running container the same checks are `docker exec simklarr python -m simklarr --validate`.
 
 ## Before any recipe
 
