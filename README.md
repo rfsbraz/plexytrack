@@ -148,7 +148,7 @@ Every key is optional. A value of the wrong type is not rejected by the app: an 
 
 ### Checking a setup
 
-`python -m simklarr --validate` checks `settings.json` and the environment variables against the schemas, the Plex and Simkl credentials, the Simkl token state, and that Plex and Simkl answer. It never syncs, writes a file or refreshes a token. Each problem is reported with a field path such as `settings.minutes` or `env.SIMKLARR_HSTS_MAX_AGE`, and the exit code is 1 when anything is wrong.
+`python -m simklarr --validate` checks `settings.json` and the environment variables against the schemas, the Plex and Simkl credentials, the Simkl token state, and that Plex, plex.tv and Simkl answer. It never syncs, writes a file or refreshes a token. Each problem is reported with a field path such as `settings.minutes` or `env.SIMKLARR_HSTS_MAX_AGE`, and the exit code is 1 when anything is wrong.
 
 ```
 docker exec simklarr python -m simklarr --validate
@@ -156,6 +156,43 @@ docker exec simklarr python -m simklarr --validate --json
 ```
 
 Add `--offline` to skip the Plex and Simkl connection checks. A token that is due for a refresh is reported as a warning, because the refresh happens during the next sync.
+
+### Previewing a sync
+
+`python -m simklarr --dry-run` reads Plex and Simkl and shows what one sync would add on each side for history, ratings and the watchlist, with a reason for each item. It uses your saved settings and the selected Plex user. It sends nothing, saves nothing and does not refresh a token.
+
+```
+docker exec simklarr python -m simklarr --dry-run
+docker exec simklarr python -m simklarr --dry-run --report-json -
+docker exec simklarr python -m simklarr --dry-run --report-json /config/preview.json
+```
+
+`--report-json -` prints the report as JSON on stdout (logs go to stderr). Give a path to write it to a file instead. The folder must exist, and this report is the only file the command writes. A trimmed example:
+
+```json
+{
+  "dry_run": true,
+  "blocked": null,
+  "summary": {"history": {"plex_to_simkl": 1, "simkl_to_plex": 0}},
+  "history": {
+    "direction": "both",
+    "plex_to_simkl": {
+      "movies": [{"title": "Example Film", "year": 2001, "reason": "watched on Plex, not in Simkl history"}],
+      "episodes": [],
+      "skipped": null
+    }
+  }
+}
+```
+
+The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. Removal sync is not part of the preview yet.
+
+What the preview does not reproduce exactly:
+
+- Simkl history only counts for Plex when the title is in your Plex library and not already watched. The counts of skipped titles are in the report. Episode watched state is not checked.
+- Ratings from Simkl are always listed, but a real sync skips them when Simkl reports no change since the last run.
+- Each service is read once. A real sync runs history first, which can change what the watchlist step sees.
+- If Plex, plex.tv or Simkl cannot be read, the section is listed under "errors" in the report and the exit code is 1. Plex history reads that fail inside the app are logged, not raised, so they can look empty.
 
 ## Quick Start
 

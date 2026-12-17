@@ -5,6 +5,7 @@ import os
 import time
 from typing import List, Optional, Tuple
 
+from plexapi.myplex import MyPlexAccount
 from plexapi.server import PlexServer
 
 import config_schema
@@ -167,6 +168,16 @@ def _check_plex_connection(checks: List[dict], baseurl: str, token: str) -> None
         _check(checks, "connectivity.plex", "error", _scrub(f"cannot connect to Plex: {exc}", token))
 
 
+def _check_plex_tv(checks: List[dict], token: str) -> None:
+    """History and the watchlist need the plex.tv account. Without it the app logs a warning and skips them."""
+    try:
+        MyPlexAccount(token=token)
+        _check(checks, "connectivity.plex_tv", "ok", "plex.tv account reachable")
+    except Exception as exc:  # noqa: BLE001
+        _check(checks, "connectivity.plex_tv", "error",
+               _scrub(f"cannot reach plex.tv: {exc}. A sync would skip history and the watchlist", token))
+
+
 def _check_simkl_connection(checks: List[dict], access_token: str, client_id: str) -> None:
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -225,6 +236,7 @@ def run(offline: bool = False) -> dict:
     if not offline:
         if plex_token and plex_baseurl:
             _check_plex_connection(checks, plex_baseurl, plex_token)
+            _check_plex_tv(checks, plex_token)
         if access_token and client_id:
             _check_simkl_connection(checks, access_token, client_id)
 

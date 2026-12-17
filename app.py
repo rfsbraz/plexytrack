@@ -65,6 +65,7 @@ from utils import (
     valid_guid,
     episode_key,
     simkl_episode_key,
+    episodes_missing_from,
 )
 from plex_utils import (
     get_plex_history,
@@ -1630,28 +1631,11 @@ def _sync_inner():
 
         # Filter out items already on Simkl to avoid redundant API calls
         simkl_movie_guids = set(simkl_movies)
-        simkl_episode_guids = set(simkl_episodes)
+        plex_eps = {k: (v["show"], v["code"]) for k, v in plex_episodes.items()}
+        simkl_eps = {k: (v[0], v[1]) for k, v in simkl_episodes.items()}
         movies_to_add = set(plex_movies) - simkl_movie_guids
 
-        # Episode keys differ between Plex (episode-level GUID like
-        # "imdb://tt10864014") and Simkl (show-level tuple like
-        # ("imdb://tt9055008", "S01E03")).  Build a secondary lookup
-        # by (show_title, code) to catch matches across key formats.
-        simkl_episodes_by_show_code = set()
-        for _guid, (_show_title, _code, _wa) in simkl_episodes.items():
-            if isinstance(_show_title, str):
-                simkl_episodes_by_show_code.add((_show_title.lower(), _code.upper()))
-
-        episodes_to_add = set()
-        for e_key in set(plex_episodes):
-            if e_key in simkl_episode_guids:
-                continue
-            ep_info = plex_episodes[e_key]
-            show_code = (ep_info["show"].lower(), ep_info["code"].upper())
-            if show_code in simkl_episodes_by_show_code:
-                continue
-            episodes_to_add.add(e_key)
-            episodes_to_add.add(e_key)
+        episodes_to_add = episodes_missing_from(plex_eps, simkl_eps)
 
         logger.info(
             "Found %d movies and %d episodes to add to Simkl",
@@ -1726,19 +1710,7 @@ def _sync_inner():
                                len(simkl_movies) + len(simkl_episodes))
             else:
                 movies_to_add_plex = set(simkl_movies) - set(plex_movies)
-                # Secondary lookup by (show_title, code) for Plex episodes
-                plex_episodes_by_show_code = set()
-                for _guid, _ep_info in plex_episodes.items():
-                    plex_episodes_by_show_code.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
-                episodes_to_add_plex = set()
-                for e_key in set(simkl_episodes):
-                    if e_key in set(plex_episodes):
-                        continue
-                    ep_info = simkl_episodes[e_key]
-                    show_code = (ep_info[0].lower(), ep_info[1].upper())
-                    if show_code in plex_episodes_by_show_code:
-                        continue
-                    episodes_to_add_plex.add(e_key)
+                episodes_to_add_plex = episodes_missing_from(simkl_eps, plex_eps)
                 logger.info(
                     "Found %d movies and %d episodes to add to Plex",
                     len(movies_to_add_plex),
@@ -1759,19 +1731,7 @@ def _sync_inner():
                     update_plex(sync_plex, movies_to_add_plex_fmt, episodes_to_add_plex_fmt)
         elif HISTORY_SYNC_DIRECTION in (DIRECTION_BOTH, DIRECTION_SERVICE_TO_PLEX):
             movies_to_add_plex = set(simkl_movies) - set(plex_movies)
-            # Secondary lookup by (show_title, code) for Plex episodes
-            plex_episodes_by_show_code_log = set()
-            for _guid, _ep_info in plex_episodes.items():
-                plex_episodes_by_show_code_log.add((_ep_info["show"].lower(), _ep_info["code"].upper()))
-            episodes_to_add_plex = set()
-            for e_key in set(simkl_episodes):
-                if e_key in set(plex_episodes):
-                    continue
-                ep_info = simkl_episodes[e_key]
-                show_code = (ep_info[0].lower(), ep_info[1].upper())
-                if show_code in plex_episodes_by_show_code_log:
-                    continue
-                episodes_to_add_plex.add(e_key)
+            episodes_to_add_plex = episodes_missing_from(simkl_eps, plex_eps)
             if movies_to_add_plex or episodes_to_add_plex:
                 logger.info("Skipping bidirectional sync for managed user %s: %d movies and %d episodes would have been synced from Simkl to Plex", 
                            selected_user["username"], len(movies_to_add_plex), len(episodes_to_add_plex))
