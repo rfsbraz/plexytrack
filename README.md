@@ -185,7 +185,7 @@ docker exec simklarr python -m simklarr --dry-run --report-json /config/preview.
 }
 ```
 
-The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. Removal sync is not part of the preview yet.
+The exit code is 1 when the preview is blocked (no provider, no Plex user, missing credentials, Plex unreachable) or a section failed to read. Collection, playback and recommendations are not previewed, and the report lists them when they are on. When removal sync is on (`watchlist_removal_sync` or `SIMKLARR_WATCHLIST_REMOVAL_SYNC`), the watchlist section also lists the removals a sync would make, marked with `"action": "remove"`. The preview does not update the saved watchlist snapshot.
 
 What the preview does not reproduce exactly:
 
