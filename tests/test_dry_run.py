@@ -576,3 +576,21 @@ def test_dry_run_names_a_simkl_removal_known_only_by_anidb(world, monkeypatch):
     removed = [i for i in report["watchlist"]["plex_to_simkl"]["items"] if i.get("action") == "remove"]
     assert [i["title"] for i in removed] == ["anidb://4242"]
     assert "None: removed" not in preview.format_summary(report)
+
+
+def test_unwritable_report_folder_gives_a_clean_error(world, capsys, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root can write to a read-only folder")
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    target = folder / "report.json"
+    target.write_text('{"old": true}\n')
+    folder.chmod(0o555)
+    try:
+        with pytest.raises(SystemExit) as stop:
+            cli.main(["--dry-run", "--report-json", str(target)])
+        assert stop.value.code == 2
+        assert "cannot write the report" in capsys.readouterr().err
+        assert target.read_text() == '{"old": true}\n'
+    finally:
+        folder.chmod(0o755)

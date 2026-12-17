@@ -66,14 +66,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if report_path:
         # Write beside the target and move it into place, so a preview that
         # fails leaves an existing report as it was.
-        fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(report_path)))
+        tmp = None
         try:
+            fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(report_path)))
             with os.fdopen(fd, "w", encoding="utf-8") as out:
                 out.write(text + "\n")
             os.replace(tmp, report_path)
         except OSError as exc:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
+            if tmp:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
             parser.error(f"cannot write the report to {report_path}: {exc.strerror}")
     print(text if args.report_json == "-" else preview.format_summary(report))
     return 1 if report["blocked"] or report["errors"] else 0
