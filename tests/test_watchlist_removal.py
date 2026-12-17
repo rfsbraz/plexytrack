@@ -56,6 +56,7 @@ def world(monkeypatch, tmp_path):
     """Mocked Plex and Simkl plus a temp snapshot file."""
     snapshot = tmp_path / "snapshot.json"
     monkeypatch.setattr(su, "WATCHLIST_SNAPSHOT_FILE", str(snapshot))
+    monkeypatch.setattr(su, "DISCOVER_MISS_FILE", str(tmp_path / "misses.json"))
     w = SimpleNamespace(snapshot=snapshot, plex=MagicMock(), account=MagicMock())
     w.plex.myPlexAccount.return_value = w.account
     w.plex.watchlist.return_value = []
