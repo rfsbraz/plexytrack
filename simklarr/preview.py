@@ -297,7 +297,7 @@ def _watchlist(app, plex, headers) -> dict:
             for entry in (write["payload"] or {}).get(kind, []):
                 ids = entry.get("ids")
                 to_simkl["items"].append({
-                    "title": _guid_from_ids(ids or {}), "ids": ids,
+                    "title": simkl_utils.simkl_movie_key({"ids": ids or {}}), "ids": ids,
                     "type": "movie" if kind == "movies" else "show", "action": "remove",
                     "reason": "removed from the Plex watchlist, still on Simkl plan-to-watch",
                 })

@@ -547,3 +547,19 @@ def test_dry_run_ignores_removals_when_removal_sync_is_off(world, monkeypatch):
     world.settings(watchlist_removal_sync=False)
     w = report_for(world)["watchlist"]
     assert not [i for side in ("plex_to_simkl", "simkl_to_plex") for i in w[side]["items"] if i.get("action") == "remove"]
+
+
+def test_dry_run_names_a_simkl_removal_known_only_by_anidb(world, monkeypatch):
+    removal_world(world, monkeypatch)
+    key = "plex:acct-1|simkl:7"
+    movies = world.simkl.items["movies"]
+    movies[0] = {"status": "plantowatch", "movie": {"title": "Moonfall Harbor", "ids": {"anidb": 4242}}}
+    path = Path(os.environ["SIMKLARR_STATE_DIR"]) / "simkl_watchlist_snapshot.json"
+    path.write_text(json.dumps({"key": key, "titles": [
+        ["movie:anidb://4242"], ["movie:imdb://tt9000002"],
+        ["movie:imdb://tt9000003"], ["movie:imdb://tt9000004"],
+    ]}))
+    report = report_for(world)
+    removed = [i for i in report["watchlist"]["plex_to_simkl"]["items"] if i.get("action") == "remove"]
+    assert [i["title"] for i in removed] == ["anidb://4242"]
+    assert "None: removed" not in preview.format_summary(report)
