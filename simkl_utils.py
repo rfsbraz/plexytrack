@@ -29,7 +29,7 @@ from utils import (
 logger = logging.getLogger(__name__)
 
 APP_NAME = "Simklarr"
-APP_VERSION = "v0.6.1"  # x-release-please-version
+APP_VERSION = "v0.6.2"  # x-release-please-version
 USER_AGENT = f"{APP_NAME} / {APP_VERSION}"
 CONFIG_DIR = env_get("SIMKLARR_CONFIG_DIR", "/config")
 STATE_DIR = env_get("SIMKLARR_STATE_DIR", "/state")
