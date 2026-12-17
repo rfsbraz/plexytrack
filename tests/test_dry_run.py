@@ -547,3 +547,17 @@ def test_dry_run_ignores_removals_when_removal_sync_is_off(world, monkeypatch):
     world.settings(watchlist_removal_sync=False)
     w = report_for(world)["watchlist"]
     assert not [i for side in ("plex_to_simkl", "simkl_to_plex") for i in w[side]["items"] if i.get("action") == "remove"]
+
+
+def test_existing_report_survives_a_preview_that_fails(world, monkeypatch, tmp_path):
+    target = tmp_path / "report.json"
+    target.write_text('{"old": true}\n')
+
+    def boom():
+        raise RuntimeError("preview crashed")
+
+    monkeypatch.setattr(preview, "run", boom)
+    with pytest.raises(RuntimeError):
+        cli.main(["--dry-run", "--report-json", str(target)])
+    assert target.read_text() == '{"old": true}\n'
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []  # no temp file left

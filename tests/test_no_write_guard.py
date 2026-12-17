@@ -40,6 +40,7 @@ def run(root, mode, *argv, allow="-"):
     env = {
         "PATH": "/usr/bin:/bin", "HOME": str(root / "home"), "SIMKLARR_CONFIG_DIR": str(root / "config"),
         "SIMKLARR_STATE_DIR": str(root / "state"), "SIMKL_CLIENT_ID": "guard-client-id",
+        "SIMKL_ACCESS_TOKEN": SIMKL_TOKEN,
     }
     done = subprocess.run([sys.executable, str(HARNESS), str(root), mode, allow, *argv],
                           capture_output=True, text=True, env=env, timeout=120)

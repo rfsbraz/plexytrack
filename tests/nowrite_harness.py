@@ -83,6 +83,8 @@ def plex_local(p):
 
 
 def plex_tv(url, p):
+    if "provider.plex.tv" in url and p.endswith("/userState"):
+        return mk(200, '<MediaContainer size="1"><UserState ratingKey="x" viewCount="0"/></MediaContainer>')
     if "discover.provider.plex.tv" in url:
         return mk(200, '<MediaContainer size="1"><Video ratingKey="aa" key="/library/metadata/aa" type="movie" '
                        'title="Fictional Watchlist Film" year="2021" guid="plex://movie/aa">%s</Video></MediaContainer>'
@@ -147,8 +149,26 @@ WRITE_MODE = re.compile(r"[wax+]")
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 
+TEMP_FILES = set()
+
+
 def allowed(path):
-    return ALLOWED != "-" and os.path.abspath(os.fspath(path)) == os.path.abspath(ALLOWED)
+    """The report path, or the temp file the report is written to before it is moved into place."""
+    if ALLOWED == "-":
+        return False
+    full = os.path.abspath(os.fspath(path))
+    if full == os.path.abspath(ALLOWED):
+        return True
+    name = os.path.basename(full)
+    if os.path.dirname(full) == os.path.dirname(os.path.abspath(ALLOWED)) and name.startswith(".") and name.endswith(".tmp"):
+        TEMP_FILES.add(full)
+        return True
+    return False
+
+
+def allowed_replace(src, dst):
+    return (ALLOWED != "-" and os.path.abspath(os.fspath(dst)) == os.path.abspath(ALLOWED)
+            and os.path.abspath(os.fspath(src)) in TEMP_FILES)
 
 
 def install_file_guard():
@@ -172,12 +192,16 @@ def install_file_guard():
     builtins.open = guarded_open
     os.open = guarded_os_open
     for name in ("rename", "replace", "remove", "unlink", "rmdir", "mkdir", "makedirs", "chmod", "utime", "symlink", "link", "truncate"):
-        def make(name):
+        real = getattr(os, name)
+
+        def make(name, real):
             def refuse(*args, **kwargs):
+                if name == "replace" and len(args) >= 2 and allowed_replace(args[0], args[1]):
+                    return real(*args, **kwargs)
                 VIOLATIONS.append(f"os.{name} {[str(a) for a in args][:2]}")
                 raise PermissionError(f"os.{name} blocked by the no-write guard")
             return refuse
-        setattr(os, name, make(name))
+        setattr(os, name, make(name, real))
 
 
 def tree(root, skip):

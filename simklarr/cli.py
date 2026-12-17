@@ -1,6 +1,10 @@
 """Entry point for `python -m simklarr`. It never starts the web app or a sync."""
 
 import argparse
+import contextlib
+import errno
+import os
+import tempfile
 import json
 from typing import List, Optional
 
@@ -50,19 +54,26 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     from simklarr import preview
 
-    out = None
-    if args.report_json and args.report_json != "-":
+    report_path = args.report_json if args.report_json and args.report_json != "-" else None
+    if report_path:
+        folder = os.path.dirname(os.path.abspath(report_path))
+        if not os.path.isdir(folder):
+            parser.error(f"cannot write the report to {report_path}: {os.strerror(errno.ENOENT)}")
+        if os.path.isdir(report_path):
+            parser.error(f"cannot write the report to {report_path}: {os.strerror(errno.EISDIR)}")
+    report = preview.run()
+    text = json.dumps(report, indent=2)
+    if report_path:
+        # Write beside the target and move it into place, so a preview that
+        # fails leaves an existing report as it was.
+        fd, tmp = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(report_path)))
         try:
-            out = open(args.report_json, "w", encoding="utf-8")
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(text + "\n")
+            os.replace(tmp, report_path)
         except OSError as exc:
-            parser.error(f"cannot write the report to {args.report_json}: {exc.strerror}")
-    try:
-        report = preview.run()
-        text = json.dumps(report, indent=2)
-        if out:
-            out.write(text + "\n")
-    finally:
-        if out:
-            out.close()
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            parser.error(f"cannot write the report to {report_path}: {exc.strerror}")
     print(text if args.report_json == "-" else preview.format_summary(report))
     return 1 if report["blocked"] or report["errors"] else 0
