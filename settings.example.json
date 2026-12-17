@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rfsbraz/simklarr/main/schema/settings.schema.json",
+  "minutes": 60,
+  "watched": true,
+  "ratings": true,
+  "watchlists": true,
+  "watchlists_direction": "both",
+  "history_direction": "both",
+  "ratings_direction": "both"
+}

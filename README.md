@@ -137,6 +137,15 @@ Every variable is optional unless marked required. The credentials above (Plex, 
 | `SIMKLARR_LOG_BUFFER` | `2000` | Recent log lines kept in memory for the Logs page. |
 | `SIMKLARR_RATINGS_CONFLICT_WINNER` | `simkl` | Which side wins when a title has a different Plex and Simkl rating in Bidirectional ratings mode: `simkl` or `plex`. Also settable as `ratings_conflict_winner` in `settings.json`. The env var wins. |
 
+### Schemas and sample settings
+
+Simklarr is configured in the web UI, with environment variables, and with `settings.json` in the config folder. Two JSON Schemas describe the last two, for editors, scripts and AI agents:
+
+- [`schema/env.schema.json`](schema/env.schema.json) lists every environment variable with its type, default and allowed values.
+- [`schema/settings.schema.json`](schema/settings.schema.json) lists every key of `settings.json`. [`settings.example.json`](settings.example.json) is a sample you can copy.
+
+Every key is optional. A value of the wrong type is not rejected by the app: an unparsable `settings.json` is logged and ignored, and a bad number or log level falls back to its default. Check the file against the schema before you rely on it. Tests keep the schemas in step with the code.
+
 ## Quick Start
 
 Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
