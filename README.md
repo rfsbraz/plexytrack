@@ -194,6 +194,12 @@ What the preview does not reproduce exactly:
 - Each service is read once. A real sync runs history first, which can change what the watchlist step sees.
 - If Plex, plex.tv or Simkl cannot be read, the section is listed under "errors" in the report and the exit code is 1. Plex history reads that fail inside the app are logged, not raised, so they can look empty.
 
+### Setting it up with an AI agent
+
+- [`llms.txt`](llms.txt) points an agent at the right files.
+- [`docs/recipes.md`](docs/recipes.md) pairs plain-English setups with the settings or env vars that produce them.
+- [`skills/simklarr/SKILL.md`](skills/simklarr/SKILL.md) is an installable agent skill. It shows you the config changes and writes them once you agree, runs `--validate` and `--dry-run`, and asks you again before the first real sync. Install it with the skills CLI (`npx skills add rfsbraz/simklarr --skill simklarr`) or copy the `skills/simklarr` folder into your agent's skills folder.
+
 ## Quick Start
 
 Simklarr is published as a multi-arch image (amd64 and arm64) at `ghcr.io/rfsbraz/simklarr`.
