@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -36,6 +37,12 @@ AUTH_FILE = os.path.join(CONFIG_DIR, "auth.json")
 # Snapshot of the last ``/sync/activities`` payload seen during a sync, used to
 # skip Simkl -> Plex pulls when a category has not changed.
 ACTIVITIES_FILE = os.path.join(STATE_DIR, "simkl_activities.json")
+WATCHLIST_SNAPSHOT_FILE = os.path.join(STATE_DIR, "simkl_watchlist_snapshot.json")
+# Removal sync pauses when one run would remove more than this many titles, or
+# more than this share of the saved titles (only checked from three removals).
+MAX_REMOVALS_PER_RUN = 10
+MAX_REMOVAL_SHARE = 0.25
+MIN_REMOVALS_FOR_SHARE_CHECK = 3
 # Which side wins when the Plex and Simkl ratings for a title differ.
 RATINGS_WINNER_SIMKL = "simkl"
 RATINGS_WINNER_PLEX = "plex"
@@ -239,6 +246,33 @@ def add_items_to_simkl_list(
         return {}
 
     resp = simkl_request("POST", "/sync/add-to-list", headers, json=payload)
+    if not resp.content:
+        return {}
+    return resp.json()
+
+
+def remove_items_from_simkl_list(
+    headers: dict,
+    *,
+    movies: Optional[List[dict]] = None,
+    shows: Optional[List[dict]] = None,
+) -> dict:
+    """Take plan-to-watch titles off Simkl with ``/sync/history/remove``.
+
+    Simkl documents this call only as undoing watched marks, and has no
+    documented call that removes a plan-to-watch title. It is used here on the
+    assumption that, sent with ids only, it also drops the list entry. Callers
+    must only pass titles they just read as plan-to-watch with no watch
+    activity or rating, because the same call deletes watch history.
+    """
+    payload: Dict[str, list] = {}
+    for key, items in (("movies", movies), ("shows", shows)):
+        entries = [{"ids": i["ids"]} for i in items or [] if i.get("ids")]
+        if entries:
+            payload[key] = entries
+    if not payload:
+        return {}
+    resp = simkl_request("POST", "/sync/history/remove", headers, json=payload)
     if not resp.content:
         return {}
     return resp.json()
@@ -465,13 +499,205 @@ def _plex_id_tokens(item) -> set:
     return tokens
 
 
-def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -> Tuple[int, int]:
+def _watchlist_snapshot_key(plex, headers: dict) -> Optional[str]:
+    """Name the Plex account and Simkl user a snapshot belongs to.
+
+    Uses the Plex account uuid and the Simkl account id. If Simkl does not
+    give an id, a hash of the access token stands in (a new login then counts
+    as a new account, which is the safe direction). Returns ``None`` when
+    the accounts cannot be told apart.
+    """
+    try:
+        account = plex.myPlexAccount()
+        plex_id = getattr(account, "uuid", None) or getattr(account, "id", None)
+    except Exception:  # noqa: BLE001
+        plex_id = None
+    token = headers.get("Authorization") or ""
+    simkl_id = None
+    try:
+        data = simkl_request("GET", "/users/settings", headers).json()
+        simkl_id = ((data or {}).get("account") or {}).get("id")
+    except Exception:  # noqa: BLE001
+        pass
+    if simkl_id:
+        simkl = f"simkl:{simkl_id}"
+    elif token:
+        simkl = "simkl:token-" + hashlib.sha256(token.encode()).hexdigest()[:16]
+    else:
+        return None
+    return f"plex:{plex_id}|{simkl}" if plex_id else None
+
+
+def _load_watchlist_snapshot(key: str) -> Optional[List[set]]:
+    """Return the titles that were on both lists after the last run, or ``None``.
+
+    A snapshot saved for other accounts, or in the old format without a key, is
+    ignored so the run only adds.
+    """
+    try:
+        with open(WATCHLIST_SNAPSHOT_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("key") != key:
+            logger.info("Watchlist snapshot belongs to other accounts, starting a new one")
+            return None
+        return [set(t) for t in saved["titles"]]
+    except FileNotFoundError:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Ignoring unreadable watchlist snapshot: %s", exc)
+        return None
+
+
+def _save_watchlist_snapshot(titles: List[set], key: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(WATCHLIST_SNAPSHOT_FILE), exist_ok=True)
+        with open(WATCHLIST_SNAPSHOT_FILE, "w", encoding="utf-8") as f:
+            json.dump({"key": key, "titles": [sorted(t) for t in titles]}, f, indent=2)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to save watchlist snapshot: %s", exc)
+
+
+def _count(obj, attr: str) -> int:
+    value = getattr(obj, attr, 0)
+    return value if isinstance(value, (int, float)) else 0
+
+
+def _plex_title_watched(plex, guids: List[str]) -> bool:
+    """True if the library copy of the title has been (partly) watched.
+
+    The copy is looked up by every guid the title is known by.
+    """
+    item = next((i for i in (find_item_by_guid(plex, g) for g in guids) if i is not None), None)
+    if item is None:
+        return False
+    if getattr(item, "type", "") == "movie":
+        return _count(item, "viewCount") > 0
+    return _count(item, "viewedLeafCount") > 0
+
+
+def _simkl_has_watch_activity(entry: dict) -> bool:
+    """True if the entry was watched at all (any episode) or has a user rating."""
+    if entry.get("last_watched_at") or entry.get("user_rating"):
+        return True
+    if (entry.get("watched_episodes_count") or 0) > 0:
+        return True
+    return any(
+        ep.get("watched_at")
+        for season in entry.get("seasons") or []
+        for ep in season.get("episodes") or []
+    )
+
+
+def _not_found_tokens(response) -> set:
+    """Id tokens of the titles Simkl could not match in an add-to-list response."""
+    tokens: set = set()
+    not_found = response.get("not_found") if isinstance(response, dict) else None
+    for kind, entries in (not_found or {}).items():
+        media_type = "movie" if kind == "movies" else "show"
+        for entry in entries if isinstance(entries, list) else []:
+            ids = entry.get("ids") or (entry.get(media_type) or {}).get("ids") or {}
+            tokens |= _id_tokens(ids, media_type)
+    return tokens
+
+
+def _apply_watchlist_removals(
+    plex, headers, snapshot, plex_index, simkl_index, simkl_tokens, direction
+):
+    """Pass removals on to the other side for titles that were on both lists.
+
+    Titles that left because they were watched are never removed. Plex drops a
+    watched title from its watchlist, and Simkl moves it to watching or
+    completed. Removes the handled titles from the two indexes.
+
+    Returns ``(skip_simkl_add, skip_plex_add, retry)``: Plex and Simkl guids that
+    must not be re-added this run, and snapshot titles to keep for the next run
+    because their removal failed.
+    """
+    skip_simkl_add: set = set()
+    skip_plex_add: set = set()
+    retry: List[set] = []
+    from_simkl: List[tuple] = []
+    from_plex: List[tuple] = []
+    for title in snapshot:
+        plex_hit = next(((g, i) for g, i in plex_index.items() if _plex_id_tokens(i) & title), None)
+        simkl_hit = next(
+            ((g, e) for g, e in simkl_index.items() if _id_tokens(e["ids"] or {}, e["type"]) & title),
+            None,
+        )
+        if bool(plex_hit) == bool(simkl_hit):
+            continue
+        if simkl_hit:  # gone from Plex
+            guid, entry = simkl_hit
+            known = [guid] + [f"{k}://{v}" for k, v in (entry["ids"] or {}).items() if v]
+            known += [t.split(":", 1)[1] for t in title]
+            if entry["watched"] or _plex_title_watched(plex, list(dict.fromkeys(known))):
+                skip_plex_add.add(guid)
+            elif direction in ("both", "plex_to_service"):
+                skip_plex_add.add(guid)
+                from_simkl.append((guid, entry, title))
+        else:  # gone from Simkl plan-to-watch
+            guid, item = plex_hit
+            if title & simkl_tokens:  # moved to watching, completed, hold or dropped
+                continue
+            if direction in ("both", "service_to_plex"):
+                skip_simkl_add.add(guid)
+                from_plex.append((guid, item, title))
+
+    total = len(from_simkl) + len(from_plex)
+    if total > MAX_REMOVALS_PER_RUN or (
+        total >= MIN_REMOVALS_FOR_SHARE_CHECK and total > MAX_REMOVAL_SHARE * len(snapshot)
+    ):
+        logger.warning(
+            "Watchlist removal sync would remove %d of %d saved titles. That is more than "
+            "expected, so no removals were made this run. Check both lists.",
+            total, len(snapshot),
+        )
+        retry.extend(t for _, _, t in from_simkl + from_plex)
+        return skip_simkl_add, skip_plex_add, retry
+
+    if from_simkl:
+        movies = [{"ids": e["ids"]} for _, e, _ in from_simkl if e["type"] == "movie"]
+        shows = [{"ids": e["ids"]} for _, e, _ in from_simkl if e["type"] != "movie"]
+        try:
+            remove_items_from_simkl_list(headers, movies=movies, shows=shows)
+            for guid, _, _ in from_simkl:
+                simkl_index.pop(guid, None)
+            logger.info("Removed %d title(s) from Simkl plan-to-watch", len(from_simkl))
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed removing titles from Simkl plan-to-watch: %s", exc)
+            retry.extend(t for _, _, t in from_simkl)
+
+    if from_plex:
+        account = plex.myPlexAccount()
+        for n, (guid, item, title) in enumerate(from_plex):
+            try:
+                account.removeFromWatchlist([item])
+                plex_index.pop(guid, None)
+            except BadRequest as exc:
+                logger.error("Failed removing item from Plex Discover watchlist: %s", exc)
+                retry.append(title)
+                if "(429)" in str(exc):
+                    retry.extend(t for _, _, t in from_plex[n + 1:])
+                    break
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed removing item from Plex Discover watchlist: %s", exc)
+                retry.append(title)
+    return skip_simkl_add, skip_plex_add, retry
+
+
+def sync_watchlist_plex_simkl(
+    plex, headers: dict, *, direction: str = "both", remove: bool = False
+) -> Tuple[int, int]:
     """Bidirectionally sync the Plex Discover watchlist with Simkl plan-to-watch.
 
-    Plex Discover acts as the canonical hub. Additive only: an item present on
-    one side but missing on the other is added to the other side (nothing is
-    removed). ``direction`` mirrors the app's watchlist direction setting
-    (``both`` / ``plex_to_service`` / ``service_to_plex``).
+    Plex Discover acts as the canonical hub. An item present on one side but
+    missing on the other is added to the other side. ``direction`` mirrors the
+    app's watchlist direction setting (``both`` / ``plex_to_service`` /
+    ``service_to_plex``).
+
+    With ``remove=True`` the titles that were on both lists after the last run
+    are saved, and a title that has since left one list is removed from the
+    other, unless it left because it was watched. The first run only adds.
 
     Returns ``(added_to_simkl, added_to_plex)``. Items missing from the Plex
     library cannot be added to the Discover watchlist and are skipped (same
@@ -494,14 +720,14 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         mv = m.get("movie", {}) or {}
         guid = simkl_movie_key(mv)
         if guid:
-            simkl_index[guid] = {"type": "movie", "ids": mv.get("ids", {})}
+            simkl_index[guid] = {"type": "movie", "ids": mv.get("ids", {}), "watched": _simkl_has_watch_activity(m)}
     for s in simkl_data.get("shows", []) or []:
         if (s.get("status") or s.get("list")) != "plantowatch":
             continue
         sh = s.get("show", {}) or {}
         guid = simkl_movie_key(sh)
         if guid:
-            simkl_index[guid] = {"type": "show", "ids": sh.get("ids", {})}
+            simkl_index[guid] = {"type": "show", "ids": sh.get("ids", {}), "watched": _simkl_has_watch_activity(s)}
 
     # Simkl already tracks a title in any list (watching, completed, hold,
     # dropped, plan-to-watch, anime included). Adding it to plan-to-watch again
@@ -521,6 +747,23 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
             kind = "movie" if entry.get("anime_type") == "movie" else media_type
             simkl_tokens |= _id_tokens(media.get("ids", {}) or {}, kind)
 
+    snapshot_key = _watchlist_snapshot_key(plex, headers) if remove else None
+    if remove and snapshot_key is None:
+        logger.warning("Could not identify the Plex and Simkl accounts, so removal sync is skipped")
+    snapshot = _load_watchlist_snapshot(snapshot_key) if snapshot_key else None
+    # An empty list on either side is more likely a failed read than a cleared
+    # list, so nothing is removed or re-saved from it.
+    reads_ok = bool(plex_index) and bool(simkl_tokens)
+    skip_simkl_add: set = set()
+    skip_plex_add: set = set()
+    retry: List[set] = []
+    if snapshot and reads_ok:
+        skip_simkl_add, skip_plex_add, retry = _apply_watchlist_removals(
+            plex, headers, snapshot, plex_index, simkl_index, simkl_tokens, direction
+        )
+    added_simkl_sets: List[set] = []
+    added_plex_sets: List[set] = []
+
     added_to_simkl = 0
     added_to_plex = 0
 
@@ -529,7 +772,7 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
         movies: List[dict] = []
         shows: List[dict] = []
         for guid, item in plex_index.items():
-            if _plex_id_tokens(item) & simkl_tokens:
+            if guid in skip_simkl_add or _plex_id_tokens(item) & simkl_tokens:
                 continue
             obj: Dict[str, Union[str, int, dict]] = {"title": getattr(item, "title", None)}
             year = normalize_year(getattr(item, "year", None))
@@ -542,14 +785,21 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
                 movies.append(obj)
             elif getattr(item, "type", "") in {"show", "season", "episode"}:
                 shows.append(obj)
+            else:
+                continue
+            added_simkl_sets.append(_plex_id_tokens(item))
         if movies or shows:
-            add_items_to_simkl_list(
+            response = add_items_to_simkl_list(
                 headers,
                 movies=movies or None,
                 shows=shows or None,
                 target_list="plantowatch",
             )
             added_to_simkl = len(movies) + len(shows)
+            # Only titles Simkl accepted go in the snapshot. A title it could
+            # not find is not on Simkl, so a later run would remove it from Plex.
+            unmatched = _not_found_tokens(response)
+            added_simkl_sets = [t for t in added_simkl_sets if not t & unmatched]
 
     # Simkl plan-to-watch -> Plex Discover
     if direction in ("both", "service_to_plex"):
@@ -560,18 +810,21 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
             account = None
         to_add = []
         for guid, entry in simkl_index.items():
-            if _id_tokens(entry["ids"] or {}, entry["type"]) & plex_tokens:
+            if guid in skip_plex_add or _id_tokens(entry["ids"] or {}, entry["type"]) & plex_tokens:
                 continue
             item = find_item_by_guid(plex, guid)
             if item is not None:
-                to_add.append(item)
+                to_add.append((item, entry))
         if to_add and account is not None:
             # One call per title: plexapi raises on the first title that is
             # already on the watchlist and would skip the rest of a batch.
-            for item in to_add:
+            for item, entry in to_add:
                 try:
                     account.addToWatchlist([item])
                     added_to_plex += 1
+                    added_plex_sets.append(
+                        _plex_id_tokens(item) | _id_tokens(entry["ids"] or {}, entry["type"])
+                    )
                 except BadRequest as exc:
                     if "already on the watchlist" in str(exc):
                         logger.debug("Already on Plex Discover watchlist: %s", exc)
@@ -582,6 +835,20 @@ def sync_watchlist_plex_simkl(plex, headers: dict, *, direction: str = "both") -
                         logger.error("Failed adding item to Plex Discover watchlist: %s", exc)
                 except Exception as exc:  # noqa: BLE001
                     logger.error("Failed adding item to Plex Discover watchlist: %s", exc)
+
+    if snapshot_key and (reads_ok or not snapshot):
+        plex_sets = [_plex_id_tokens(i) for i in plex_index.values()] + added_plex_sets
+        simkl_sets = [
+            _id_tokens(e["ids"] or {}, e["type"]) for e in simkl_index.values()
+        ] + added_simkl_sets
+        matched: List[set] = []
+        for p in plex_sets:
+            for sk in simkl_sets:
+                if p & sk:
+                    title = p | sk
+                    if title not in matched:
+                        matched.append(title)
+        _save_watchlist_snapshot(matched + retry, snapshot_key)
 
     if added_to_simkl or added_to_plex:
         logger.info(

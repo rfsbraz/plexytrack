@@ -223,6 +223,20 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _strict_bool(value, default: bool) -> bool:
+    """Read a boolean from settings.json. Only real booleans and true/false-style
+    strings count, so the string "false" is not treated as true."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off"):
+            return False
+    return default
+
+
 def _strict_choice(value, choices, default: str, source: str = "setting") -> str:
     """Read one of ``choices`` (any case) from a setting. Anything else gives ``default``.
 
@@ -370,6 +384,12 @@ RATINGS_CONFLICT_WINNER = _strict_choice(
 # Watchlist sync behavior
 WATCHLIST_CONFLICT_RESOLUTION = "last_wins"  # "last_wins" | "additive_only" | "manual"
 WATCHLIST_REMOVAL_ENABLED = True
+# Pass removals on between the Plex watchlist and Simkl plan-to-watch. Off by
+# default. Can be switched on with SIMKLARR_WATCHLIST_REMOVAL_SYNC or in
+# settings.json, and the env var wins when both are set.
+# WATCHLIST_REMOVAL_ENABLED above is not used.
+WATCHLIST_REMOVAL_SYNC_ENV = "SIMKLARR_WATCHLIST_REMOVAL_SYNC"
+WATCHLIST_REMOVAL_SYNC = _env_flag(WATCHLIST_REMOVAL_SYNC_ENV, False)
 
 # Redirect URI management – saved URIs and active selection per service
 REDIRECT_URIS = {
@@ -853,7 +873,7 @@ def load_settings() -> None:
     global SYNC_LIKED_LISTS, SYNC_WATCHLISTS, SYNC_PLAYBACK, SYNC_RECOMMENDATIONS, LIVE_SYNC
     global HISTORY_SYNC_DIRECTION, LISTS_SYNC_DIRECTION
     global WATCHLISTS_SYNC_DIRECTION, RATINGS_SYNC_DIRECTION, COLLECTION_SYNC_DIRECTION
-    global WATCHLIST_CONFLICT_RESOLUTION, WATCHLIST_REMOVAL_ENABLED
+    global WATCHLIST_CONFLICT_RESOLUTION, WATCHLIST_REMOVAL_ENABLED, WATCHLIST_REMOVAL_SYNC
     global REDIRECT_URIS, RATINGS_CONFLICT_WINNER
     if os.path.exists(SETTINGS_FILE):
         try:
@@ -879,6 +899,12 @@ def load_settings() -> None:
             )
             WATCHLIST_CONFLICT_RESOLUTION = data.get("watchlist_conflict_resolution", WATCHLIST_CONFLICT_RESOLUTION)
             WATCHLIST_REMOVAL_ENABLED = data.get("watchlist_removal_enabled", WATCHLIST_REMOVAL_ENABLED)
+            if env_get(WATCHLIST_REMOVAL_SYNC_ENV) is not None:
+                WATCHLIST_REMOVAL_SYNC = _env_flag(WATCHLIST_REMOVAL_SYNC_ENV, False)
+            else:
+                WATCHLIST_REMOVAL_SYNC = _strict_bool(
+                    data.get("watchlist_removal_sync"), WATCHLIST_REMOVAL_SYNC
+                )
             if env_get(RATINGS_CONFLICT_WINNER_ENV) is not None:
                 RATINGS_CONFLICT_WINNER = _strict_choice(
                     env_get(RATINGS_CONFLICT_WINNER_ENV), RATINGS_WINNERS, "simkl", RATINGS_CONFLICT_WINNER_ENV
@@ -924,6 +950,8 @@ def save_settings() -> None:
         "redirect_uris": REDIRECT_URIS,
     }
     # An env var owns the value when it is set, so the UI never saves it.
+    if env_get(WATCHLIST_REMOVAL_SYNC_ENV) is None:
+        data["watchlist_removal_sync"] = WATCHLIST_REMOVAL_SYNC
     if env_get(RATINGS_CONFLICT_WINNER_ENV) is None:
         data["ratings_conflict_winner"] = RATINGS_CONFLICT_WINNER
     try:
@@ -1399,6 +1427,7 @@ def sync_watchlists_only():
             plex,
             simkl_headers,
             direction=WATCHLISTS_SYNC_DIRECTION,
+            remove=WATCHLIST_REMOVAL_SYNC,
         )
         logger.debug("Simkl watchlist sync completed successfully")
     except Exception as exc:  # noqa: BLE001
@@ -1440,6 +1469,9 @@ def sync_watchlists_job(trigger: str = "scheduled"):
     webhook-driven runs all report their start/finish state to the UI. The inner
     function is left untouched because it is also reused inside the full sync.
     """
+    if not _sync_lock.acquire(blocking=False):
+        logger.warning("Sync already in progress, skipping this watchlist run")
+        return
     _mark_sync_start(trigger, mode="watchlist")
     errors_before = log_buffer_handler.error_count()
     result = "success"
@@ -1456,6 +1488,7 @@ def sync_watchlists_job(trigger: str = "scheduled"):
         elif result == "success" and log_buffer_handler.error_count() > errors_before:
             result = "error"
         _mark_sync_finish(result)
+        _sync_lock.release()
 
 
 def _sync_ratings(sync_plex, headers, selected_user, simkl_activities) -> bool:
@@ -1759,7 +1792,8 @@ def _sync_inner():
             return
         try:
             sync_watchlist_plex_simkl(
-                sync_plex, headers, direction=WATCHLISTS_SYNC_DIRECTION
+                sync_plex, headers, direction=WATCHLISTS_SYNC_DIRECTION,
+                remove=WATCHLIST_REMOVAL_SYNC,
             )
         except Exception as exc:  # noqa: BLE001
             logger.error("Simkl watchlist sync failed: %s", exc)
