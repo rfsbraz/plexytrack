@@ -108,6 +108,20 @@
       "default": true,
       "description": "Saved and loaded, but no sync reads it yet."
     },
+    "watchlist_removal_sync": {
+      "type": "boolean",
+      "default": false,
+      "description": "Pass watchlist removals on between the Plex watchlist and Simkl Plan to Watch. Off by default. SIMKLARR_WATCHLIST_REMOVAL_SYNC wins when it is set."
+    },
+    "ratings_conflict_winner": {
+      "type": "string",
+      "enum": [
+        "simkl",
+        "plex"
+      ],
+      "default": "simkl",
+      "description": "Which side wins when a title has a different Plex and Simkl rating in Bidirectional ratings mode. SIMKLARR_RATINGS_CONFLICT_WINNER wins when it is set."
+    },
     "redirect_uris": {
       "type": "object",
       "additionalProperties": false,

@@ -480,3 +480,86 @@ def test_report_path_in_a_missing_folder_fails_before_anything_is_read(world, ca
     assert "no-such-folder" in capsys.readouterr().err
     assert world.simkl.calls == []
     assert not target.parent.exists()
+
+
+# --- watchlist removal sync ----------------------------------------------------
+
+
+def removal_world(world, monkeypatch):
+    """Removal sync on, with a snapshot of two titles that have each left one list.
+
+    Moon left the Plex watchlist and is still on Simkl plan-to-watch. River left
+    Simkl plan-to-watch and is still on the Plex watchlist. Two more titles are on
+    both lists so neither list is empty and the guard does not pause.
+    """
+    world.settings(watchlist_removal_sync=True)
+    world.monkeypatch.setattr(app, "WATCHLIST_REMOVAL_SYNC", False)
+    world.account.uuid = "acct-1"
+    world.plex.watchlist.return_value = [
+        plex_entry("River Atlas", "movie", "imdb://tt9000002"),
+        plex_entry("Kept One", "movie", "imdb://tt9000003"),
+        plex_entry("Kept Two", "movie", "imdb://tt9000004"),
+    ]
+    world.simkl.items = {"movies": [
+        simkl_movie("Moonfall Harbor", 2020, "tt9000001", status="plantowatch", watched=None),
+        simkl_movie("Kept One", 2020, "tt9000003", status="plantowatch", watched=None),
+        simkl_movie("Kept Two", 2020, "tt9000004", status="plantowatch", watched=None),
+    ], "shows": []}
+    inner = world.simkl
+
+    def simkl(method, endpoint, headers, **kwargs):
+        if method == "GET" and endpoint == "/users/settings":
+            inner.calls.append((method, endpoint))
+            return Resp({"account": {"id": 7}})
+        return inner(method, endpoint, headers, **kwargs)
+
+    monkeypatch.setattr(simkl_utils, "simkl_request", simkl)
+    key = f"plex:acct-1|simkl:7"
+    path = Path(os.environ["SIMKLARR_STATE_DIR"]) / "simkl_watchlist_snapshot.json"
+    monkeypatch.setattr(simkl_utils, "WATCHLIST_SNAPSHOT_FILE", str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"key": key, "titles": [
+        ["movie:imdb://tt9000001"], ["movie:imdb://tt9000002"],
+        ["movie:imdb://tt9000003"], ["movie:imdb://tt9000004"],
+    ]}))
+    return path
+
+
+def test_dry_run_lists_removals_when_removal_sync_is_on(world, monkeypatch):
+    removal_world(world, monkeypatch)
+    w = report_for(world)["watchlist"]
+    simkl_removed = [i for i in w["plex_to_simkl"]["items"] if i.get("action") == "remove"]
+    plex_removed = [i for i in w["simkl_to_plex"]["items"] if i.get("action") == "remove"]
+    assert [i["ids"] for i in simkl_removed] == [{"imdb": "tt9000001"}]
+    assert [i["title"] for i in plex_removed] == ["River Atlas"]
+    world.account.removeFromWatchlist.assert_not_called()
+
+
+def test_dry_run_does_not_write_the_watchlist_snapshot(world, monkeypatch):
+    path = removal_world(world, monkeypatch)
+    before = path.read_bytes()
+    r = report_for(world)
+    assert path.read_bytes() == before
+
+
+def test_dry_run_ignores_removals_when_removal_sync_is_off(world, monkeypatch):
+    path = removal_world(world, monkeypatch)
+    world.settings(watchlist_removal_sync=False)
+    w = report_for(world)["watchlist"]
+    assert not [i for side in ("plex_to_simkl", "simkl_to_plex") for i in w[side]["items"] if i.get("action") == "remove"]
+
+
+def test_dry_run_names_a_simkl_removal_known_only_by_anidb(world, monkeypatch):
+    removal_world(world, monkeypatch)
+    key = "plex:acct-1|simkl:7"
+    movies = world.simkl.items["movies"]
+    movies[0] = {"status": "plantowatch", "movie": {"title": "Moonfall Harbor", "ids": {"anidb": 4242}}}
+    path = Path(os.environ["SIMKLARR_STATE_DIR"]) / "simkl_watchlist_snapshot.json"
+    path.write_text(json.dumps({"key": key, "titles": [
+        ["movie:anidb://4242"], ["movie:imdb://tt9000002"],
+        ["movie:imdb://tt9000003"], ["movie:imdb://tt9000004"],
+    ]}))
+    report = report_for(world)
+    removed = [i for i in report["watchlist"]["plex_to_simkl"]["items"] if i.get("action") == "remove"]
+    assert [i["title"] for i in removed] == ["anidb://4242"]
+    assert "None: removed" not in preview.format_summary(report)

@@ -269,8 +269,15 @@ def _watchlist(app, plex, headers) -> dict:
 
     plex_writes: List[tuple] = []
     recording_plex = _RecordingPlex(plex, plex_writes)
-    with _simkl_writes_recorded() as simkl_writes:
-        simkl_utils.sync_watchlist_plex_simkl(recording_plex, headers, direction=direction)
+    save_snapshot = simkl_utils._save_watchlist_snapshot
+    simkl_utils._save_watchlist_snapshot = lambda *args, **kwargs: None
+    try:
+        with _simkl_writes_recorded() as simkl_writes:
+            simkl_utils.sync_watchlist_plex_simkl(
+                recording_plex, headers, direction=direction, remove=bool(app.WATCHLIST_REMOVAL_SYNC)
+            )
+    finally:
+        simkl_utils._save_watchlist_snapshot = save_snapshot
     if recording_plex.account is not None and recording_plex.account.read_error is not None:
         raise RuntimeError(f"could not read the Plex watchlist: {recording_plex.account.read_error}")
     for write in simkl_writes:
@@ -283,7 +290,26 @@ def _watchlist(app, plex, headers) -> dict:
                     "type": "movie" if kind == "movies" else "show",
                     "reason": "on the Plex watchlist, not tracked on Simkl",
                 })
+    for write in simkl_writes:
+        if write["endpoint"] != "/sync/history/remove":
+            continue
+        for kind in ("movies", "shows"):
+            for entry in (write["payload"] or {}).get(kind, []):
+                ids = entry.get("ids")
+                to_simkl["items"].append({
+                    "title": simkl_utils.simkl_movie_key({"ids": ids or {}}), "ids": ids,
+                    "type": "movie" if kind == "movies" else "show", "action": "remove",
+                    "reason": "removed from the Plex watchlist, still on Simkl plan-to-watch",
+                })
     for action, items in plex_writes:
+        if action == "remove":
+            for item in items:
+                to_plex["items"].append({
+                    "title": getattr(item, "title", None), "year": getattr(item, "year", None),
+                    "id": best_guid(item), "type": getattr(item, "type", None), "action": "remove",
+                    "reason": "removed from Simkl plan-to-watch, still on the Plex watchlist",
+                })
+            continue
         if action != "add":
             continue
         for item in items:
