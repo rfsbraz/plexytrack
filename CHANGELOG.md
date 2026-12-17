@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.2](https://github.com/rfsbraz/simklarr/compare/v0.6.1...v0.6.2) (2026-12-17)
+
+
+### Features
+
+* **cli:** add python -m simklarr --dry-run preview ([#35](https://github.com/rfsbraz/simklarr/issues/35)) ([4b29cdc](https://github.com/rfsbraz/simklarr/commit/4b29cdcc1bd4fc4302afbbac4b9ccf0706c58bd7))
+* **cli:** add python -m simklarr --validate ([#34](https://github.com/rfsbraz/simklarr/issues/34)) ([32d8c0e](https://github.com/rfsbraz/simklarr/commit/32d8c0ea5876a7d18e17b9b04c11964339fcbac9))
+* **config:** add JSON Schemas for settings.json and env vars ([#33](https://github.com/rfsbraz/simklarr/issues/33)) ([bad4f0e](https://github.com/rfsbraz/simklarr/commit/bad4f0e252f4e40734eed19cd67420d16af42ddf))
+* **watchlist:** pass removals between Plex and Simkl ([#25](https://github.com/rfsbraz/simklarr/issues/25)) ([a5fe0c2](https://github.com/rfsbraz/simklarr/commit/a5fe0c2f68c3a7d562d55e5fc4188190cb0682ce))
+
 ## [0.6.1](https://github.com/rfsbraz/simklarr/compare/v0.6.0...v0.6.1) (2026-12-15)
 
 
