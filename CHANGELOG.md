@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.1](https://github.com/rfsbraz/simklarr/compare/v0.6.0...v0.6.1) (2026-12-15)
+
+
+### Features
+
+* **ratings:** choose which side wins when ratings differ ([dc2a215](https://github.com/rfsbraz/simklarr/commit/dc2a215f38af96c065a8c749aab7a66f18c44b0e))
+* **ratings:** choose which side wins when ratings differ ([f64db62](https://github.com/rfsbraz/simklarr/commit/f64db62727cd2369b5f14c3fddaaacd4243e7699))
+
+
+### Bug Fixes
+
+* **ratings:** match conflicts on every id and keep the import after a failed push ([cab6b22](https://github.com/rfsbraz/simklarr/commit/cab6b224491e1dcc0db12c2a64e3247c148f546b))
+* **ratings:** warn on an invalid conflict winner and say Plex edits are reverted under Simkl wins ([8982144](https://github.com/rfsbraz/simklarr/commit/8982144c2f4a9666e57562759f2f88a1067bfacc))
+* **simkl:** import ratings on the first run, match by type, fetch per type ([0b6eabd](https://github.com/rfsbraz/simklarr/commit/0b6eabdc98bdbc59c0b250f0a3f6686deb24b302))
+* **simkl:** keep the ratings import pending when Plex cannot be read or rated ([f6f08cc](https://github.com/rfsbraz/simklarr/commit/f6f08ccb11670a96d886097dfc22d0e79b65e29b))
+* **simkl:** read user_rating and anime rows when importing ratings ([f1565eb](https://github.com/rfsbraz/simklarr/commit/f1565eb59c66ae193e9d088ec8353fdcfc6bef45))
+* **simkl:** read user_rating and anime rows when importing ratings ([b764a0d](https://github.com/rfsbraz/simklarr/commit/b764a0d1215ea9a4d5340841439cadfdb6ee75df))
+
 ## [0.6.0](https://github.com/rfsbraz/simklarr/compare/v0.5.7...v0.6.0) (2026-12-15)
 
 
